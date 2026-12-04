@@ -69,11 +69,14 @@ impl Span {
     }
 }
 struct Ring {
-    lo: Pt,
-    hi: Pt,
+    lo: (u16, u16),
+    hi: (u16, u16),
     sign: i32,
-    bands: u32,
-    split: bool,
+    scan: Scan,
+}
+enum Scan {
+    Direct(Span),
+    Bands(u32),
 }
 struct Area {
     id: u16,
@@ -218,30 +221,41 @@ impl Boundaries {
                                 prev = p
                             }
                             // Long rings use eight latitude bands. Short rings use one contiguous scan.
-                            let split = edges.len() >= 10;
-                            let bands = m.bands.len() as u32;
-                            for b in 0..if split { 8 } else { 1 } {
-                                let first = m.edges.len() as u32;
-                                for &e in &edges {
-                                    if !split || (e.lo >> 13 <= b && (e.hi - 1) >> 13 >= b) {
-                                        if m.edges.len() >= 1_000_000 {
-                                            return None;
-                                        }
-                                        m.edges.push(e)
-                                    }
+                            let scan = if edges.len() < 10 {
+                                let start = m.edges.len() as u32;
+                                if m.edges.len() + edges.len() > 1_000_000 {
+                                    return None;
                                 }
-                                m.bands.push(Span {
-                                    start: first,
+                                m.edges.extend_from_slice(&edges);
+                                Scan::Direct(Span {
+                                    start,
                                     end: m.edges.len() as u32,
-                                });
-                            }
+                                })
+                            } else {
+                                let bands = m.bands.len() as u32;
+                                for b in 0..8 {
+                                    let start = m.edges.len() as u32;
+                                    for &e in &edges {
+                                        if e.lo >> 13 <= b && (e.hi - 1) >> 13 >= b {
+                                            if m.edges.len() >= 1_000_000 {
+                                                return None;
+                                            }
+                                            m.edges.push(e);
+                                        }
+                                    }
+                                    m.bands.push(Span {
+                                        start,
+                                        end: m.edges.len() as u32,
+                                    });
+                                }
+                                Scan::Bands(bands)
+                            };
                             m.rings.push(Ring {
-                                lo,
-                                hi,
+                                lo: (lo.0 as u16, lo.1 as u16),
+                                hi: (hi.0 as u16, hi.1 as u16),
                                 sign,
-                                bands,
-                                split,
-                            })
+                                scan,
+                            });
                         }
                     }
                 }
@@ -308,30 +322,38 @@ impl Boundaries {
             ),
         ))
     }
+    // One conversion per query, shared by every fragment in the cell.
     #[inline]
-    fn hit(&self, a: &Area, (u, v): (f64, f64)) -> bool {
+    fn local(&self, (u, v): (f64, f64)) -> (u16, u16) {
+        let w = self.w as f64;
+        let h = w / 2.;
+        (
+            (u * w * 65535. / 360.) as u16,
+            (v * h * 65535. / 180.) as u16,
+        )
+    }
+    #[inline]
+    fn hit(&self, a: &Area, (x, y): (u16, u16)) -> bool {
         if !a.partial {
             return true;
         }
-        let w = self.w as f64;
-        let h = w / 2.;
-        let x = (u * w * 65535. / 360.) as u16 as i64;
-        let y = (v * h * 65535. / 180.) as u16 as i64;
         let mut score = 0;
         for r in &self.rings[a.rings.range()] {
-            if x < r.lo.0 || x >= r.hi.0 || y < r.lo.1 || y >= r.hi.1 {
+            if (x < r.lo.0) | (x >= r.hi.0) | (y < r.lo.1) | (y >= r.hi.1) {
                 continue;
             }
-            let b = r.bands as usize + if r.split { y as usize >> 13 } else { 0 };
+            let span = match r.scan {
+                Scan::Direct(s) => s,
+                Scan::Bands(first) => self.bands[first as usize + (y >> 13) as usize],
+            };
             let mut wind = 0i32;
-            for e in &self.edges[self.bands[b].range()] {
-                if y >= i64::from(e.lo)
-                    && y < i64::from(e.hi)
-                    && (y - i64::from(e.lo)) * (i64::from(e.x1) - i64::from(e.x0))
-                        > (x - i64::from(e.x0)) * i64::from(e.hi - e.lo)
-                {
-                    wind += i32::from(e.sign)
-                }
+            for e in &self.edges[span.range()] {
+                // Widen before subtraction. A full-width cross product exceeds i32.
+                // The half-open interval counts a vertex on the ray only once.
+                let left = (i64::from(y) - i64::from(e.lo)) * (i64::from(e.x1) - i64::from(e.x0));
+                let right = (i64::from(x) - i64::from(e.x0)) * i64::from(e.hi - e.lo);
+                let crosses = (y >= e.lo) & (y < e.hi) & (left > right);
+                wind += i32::from(crosses) * i32::from(e.sign);
             }
             if wind != 0 {
                 score += r.sign
@@ -344,6 +366,7 @@ impl Boundaries {
     #[inline]
     pub fn ids(&self, lat: f64, lon: f64) -> Result<impl Iterator<Item = &str>, Error> {
         let (areas, p) = self.locate(lat, lon)?;
+        let p = self.local(p);
         Ok(areas
             .iter()
             .filter(move |a| self.hit(a, p))
@@ -355,14 +378,14 @@ impl Boundaries {
         let (areas, p) = self.locate(lat, lon)?;
         Ok(areas
             .iter()
-            .any(|a| self.names[a.id as usize] == id && self.hit(a, p)))
+            .any(|a| self.names[a.id as usize] == id && self.hit(a, self.local(p))))
     }
     /// Match any requested ID in a single pass over the cell.
     pub fn is_in_any(&self, lat: f64, lon: f64, ids: &[&str]) -> Result<bool, Error> {
         let (areas, p) = self.locate(lat, lon)?;
-        Ok(areas
-            .iter()
-            .any(|a| ids.contains(&self.names[a.id as usize].as_str()) && self.hit(a, p)))
+        Ok(areas.iter().any(|a| {
+            ids.contains(&self.names[a.id as usize].as_str()) && self.hit(a, self.local(p))
+        }))
     }
     /// Resolve a GeoIP city centroid. The IP provider's country, accuracy and
     /// time zone remain available on the original fix. A centroid is approximate.
