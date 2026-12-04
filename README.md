@@ -8,16 +8,16 @@ Rust 1.100 · First-party unsafe code forbidden · MIT or Apache-2.0 code · ODb
 
 ```toml
 [dependencies]
-rs-boundaries = "0.1"
+rs-boundaries = "0.2"
 ```
 
 Download one [release pack](https://github.com/codixor/rs-boundaries/releases/latest) and verify its SHA-256 against the release checksums. Each file is self-contained. The library makes no network requests.
 
 | File | Grid | Bytes | Suggested use |
 |---|---:|---:|---|
-| [boundaries.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.1.0/boundaries.bin) | 360×180 | 260,410 | Repeated city and GPS lookups |
-| [boundaries-medium.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.1.0/boundaries-medium.bin) | 180×90 | 198,499 | Smaller in-memory index |
-| [boundaries-small.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.1.0/boundaries-small.bin) | 60×30 | 151,340 | Smallest download |
+| [boundaries.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.2.0/boundaries.bin) | 360×180 | 260,410 | Repeated city and GPS lookups |
+| [boundaries-medium.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.2.0/boundaries-medium.bin) | 180×90 | 198,499 | Smaller in-memory index |
+| [boundaries-small.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.2.0/boundaries-small.bin) | 60×30 | 151,340 | Smallest download |
 
 ```rust
 use rs_boundaries::{Boundaries, Bounds};
@@ -47,9 +47,9 @@ The three grids simplify borders independently. For official dates or jurisdicti
 
 By default, longitude ties within about 2.27 × 10⁻¹³ degrees of a grid or local integer boundary go east. This handles ordinary decimal wraps such as 104.2° and 464.2°. Very large inputs can lose precision before lookup. Latitude and the original pack bytes are unchanged.
 
-For the three exact release files above, the reader uses [four finer border polygons](DATA-NOTICE.md) around Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for the original raster answers, including the original longitude truncation. New methods described here require this revision of the reader.
+For the three exact release files above, the reader uses [four finer border polygons](https://github.com/codixor/rs-boundaries/blob/v0.2.0/DATA-NOTICE.md) around Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for the original raster answers, including the original longitude truncation.
 
-On the sampled rs-geoip 0.5.0 city database all three grids now agree on 562,567 records. The default grid still disagrees with 87 nonempty provider results and returns 12 empty results. The grids still differ at 10,431 of 47,726 deliberately border-heavy vertex probes. These counts measure agreement, not geographic accuracy. See the [comparison procedure](docs/BENCH.md).
+On the sampled rs-geoip 0.5.0 city database all three grids now agree on 562,567 records. The default grid still disagrees with 87 nonempty provider results and returns 12 empty results. The grids still differ at 10,431 of 47,726 deliberately border-heavy vertex probes. These counts measure agreement, not geographic accuracy. See the [comparison procedure](https://github.com/codixor/rs-boundaries/blob/v0.2.0/docs/BENCH.md).
 
 ## CLI and Rust builder
 
@@ -89,7 +89,7 @@ assert!(db.is_in(0.5, 0.5, "AA")?);
 
 Use `geojson::from_document` for an already parsed document. Import validates polygon topology, clips each part to cells, rounds to local 16-bit coordinates and checks the quantized polygons again. Smaller planar areas sort first. A fine grid reduces rounding error. Thin fragments or holes may collapse and cause an import error. Borders remain approximate, especially on cell edges. Keep the original GeoJSON when attributes or exact coordinates matter.
 
-Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](docs/FORMAT.md) also apply. Simplify or split large sources before import.
+Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](https://github.com/codixor/rs-boundaries/blob/v0.2.0/docs/FORMAT.md) also apply. Simplify or split large sources before import.
 
 ## Optional rs-geoip integration
 

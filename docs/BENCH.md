@@ -12,7 +12,7 @@ Timings use the default reader. The benchmark separately verifies both longitude
 
 For a full city comparison, set `BOUNDARY_PACKS` to the release pack directory and `GEOIP_CITY_PACK` to the decompressed rs-geoip 0.5.0 paged city file. Run `cargo test --locked --all-features --test city_corpus -- --ignored --nocapture`. The test selects the first IPv4 range start for each city, falling back to IPv6. It flags any new grid disagreement for review when the GeoIP snapshot changes.
 
-| Measurement | 0.1.0 | Revised reader |
+| Measurement | 0.1.0 | 0.2.0 |
 |---|---:|---:|
 | Cross-grid differences across 562,567 city records, including 142,719 IPv6 representatives | 4 | 0 |
 | Nonempty default results missing the provider country | 88 | 87 |
@@ -42,7 +42,7 @@ Opening the default pack from memory took 3.75 ms versus 2.39 ms upstream. Reuse
 | 180×90 | 198,499 | 0.944 → 1.810 | 74.65 → 49.49 | 146.33 → 101.94 | 110.37 → 74.54 |
 | 360×180 | 260,410 | 2.394 → 3.752 | 74.16 → 44.86 | 171.52 → 108.41 | 82.03 → 58.16 |
 
-## Revised reader on Windows x64
+## 0.2.0 reader on Windows x64
 
 Rust 1.100, one logical CPU, pinned release inputs, 4 December 2026. Each timing pair is upstream followed by the revised reader. The borrowed column measures the revised reader only.
 
