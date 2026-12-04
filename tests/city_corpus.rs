@@ -1,4 +1,4 @@
-//! Optional large-data comparison, independent of the network-free CI fixture.
+//! Large-data comparison. Release CI pins the December snapshot and checks every changed ID.
 #![cfg(all(feature = "geoip", not(target_arch = "wasm32")))]
 #![forbid(unsafe_code)]
 use rs_boundaries::Boundaries;
@@ -34,13 +34,37 @@ fn compare_city_corpus() {
     };
     let geo = GeoIpResolver::from_paged_packed_file(&path).unwrap();
     let (mut v6, mut different, mut empty, mut conflicts) = (0, 0, 0, 0);
-    for ip in &samples {
-        let ip = ip.expect("city without a representative IP");
+    #[cfg(feature = "build")]
+    let legacy = std::env::var_os("PIN_DECEMBER_CORPUS").map(|_| {
+        let dir = PathBuf::from(std::env::var_os("BOUNDARY_SOURCES").unwrap());
+        let bytes = rs_boundaries::builder::from_bytes(
+            &fs::read(dir.join("boundaries360x180.ser")).unwrap(),
+        )
+        .unwrap();
+        Boundaries::from_bytes(&bytes).unwrap()
+    });
+    #[cfg(feature = "build")]
+    let mut changed = Vec::new();
+    for (id, ip) in samples.iter().enumerate() {
+        let ip = ip.unwrap_or_else(|| panic!("city {id} without a representative IP"));
         v6 += usize::from(ip.is_ipv6());
         let record = geo.lookup_ip_with_zone(ip).unwrap().unwrap();
         let ids = grids
             .each_ref()
             .map(|g| g.ids_for_fix(&record.fix).unwrap().collect::<Vec<_>>());
+
+        #[cfg(feature = "build")]
+        if let Some(old) = &legacy {
+            let before = old.ids_for_fix(&record.fix).unwrap().collect::<Vec<_>>();
+            if before != ids[2] {
+                let provider = record.fix.country_code.as_deref().unwrap();
+                assert!(
+                    !before.contains(&provider) && ids[2].contains(&provider),
+                    "unexpected changed city {id}"
+                );
+                changed.push(id);
+            }
+        }
         different += usize::from(ids[0] != ids[2] || ids[1] != ids[2]);
         empty += usize::from(ids[2].is_empty());
         if let Some(provider) = record.fix.country_code.as_deref() {
@@ -54,6 +78,16 @@ fn compare_city_corpus() {
     assert!(v6 > 0 && v6 < samples.len());
     // New GeoIP snapshots may introduce border cases. Inspect before accepting.
     assert_eq!(different, 0);
+    #[cfg(feature = "build")]
+    if legacy.is_some() {
+        assert_eq!(
+            changed,
+            [
+                53035, 60629, 103820, 129227, 156451, 276317, 411170, 420058, 500601, 500833,
+                557380
+            ]
+        );
+    }
     if std::env::var_os("PIN_DECEMBER_CORPUS").is_some() {
         assert_eq!(
             (samples.len(), v6, empty, conflicts),

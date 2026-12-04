@@ -37,6 +37,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         hex(&boundary),
         samples.len()
     )?;
+    // Several records share one point. Cache by provider too, since
+    // classifications can differ at identical coordinates.
+    let mut seen = std::collections::HashMap::new();
     for (i, ip) in samples.into_iter().enumerate() {
         let hit = lookup
             .find_ip(ip.ok_or("unreferenced city")?)
@@ -46,6 +49,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let c = hit.city();
         let (lat, lon) = (c.latitude, c.longitude);
+        let key = (lat.to_bits(), lon.to_bits(), c.country_code.clone());
+        if let Some(row) = seen.get(&key) {
+            writeln!(out, "{i}\t{row}")?;
+            continue;
+        }
         let evidence = map.assess(lat, lon, Some(&c.country_code))?;
         // Absence even among cell candidates is useful evidence. Presence
         // is inconclusive because the box query is deliberately conservative.
@@ -64,12 +72,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             false
         };
-        writeln!(
-            out,
-            "{i}\t{}\t{}\t{distant}",
+        let row = format!(
+            "{}\t{}\t{distant}",
             evidence.status.as_str(),
             evidence.ids.join(",")
-        )?;
+        );
+        writeln!(out, "{i}\t{row}")?;
+        seen.insert(key, row);
     }
     out.flush()?;
     Ok(())

@@ -82,6 +82,13 @@ impl<'a> CountryEvidence<'a> {
 
 // Review hints only. Never alias competing codes or infer sovereignty.
 fn policy_review(cc: &str, ids: &[&str]) -> bool {
+    if matches!(cc, "UA" | "RU")
+        && !ids
+            .iter()
+            .any(|id| matches!(*id, "UA-40" | "UA-43" | "RU-CR" | "RU-SEV"))
+    {
+        return false;
+    }
     ids.iter().any(|&id| {
         matches!(
             (cc, id),
@@ -100,7 +107,30 @@ fn policy_review(cc: &str, ids: &[&str]) -> bool {
     })
 }
 
+/// The original approximate IP fix, including its source, precision and
+/// optional clock, alongside independent geographic evidence.
+#[cfg(feature = "geoip")]
+#[derive(Debug)]
+pub struct GeoIpEvidence<'a> {
+    /// Unmodified provider record. A supplied clock may itself derive from the point.
+    pub record: &'a rs_geoip::GeoFixWithZone,
+    /// Comparison and explicit country selection.
+    pub country: CountryEvidence<'a>,
+}
+
 impl Boundaries {
+    /// Compare an IP record without discarding its source, accuracy kind or clock.
+    #[cfg(feature = "geoip")]
+    pub fn assess_record<'a>(
+        &'a self,
+        record: &'a rs_geoip::GeoFixWithZone,
+    ) -> Result<GeoIpEvidence<'a>, Error> {
+        Ok(GeoIpEvidence {
+            record,
+            country: self.assess_fix(&record.fix)?,
+        })
+    }
+
     /// Compare a provider country with all IDs at a point. A missing match
     /// never snaps to another point. Policy hints are conservative and
     /// non-exhaustive. Applications can inspect all IDs for their own rules.

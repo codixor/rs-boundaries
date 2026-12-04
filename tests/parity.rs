@@ -351,6 +351,9 @@ fn release_geoip(db: &Boundaries) {
             db.ids_for_fix(&record.fix).unwrap().collect::<Vec<_>>(),
             expected
         );
+        let compared = db.assess_record(&record).unwrap();
+        assert_eq!(compared.record, &record);
+        assert_eq!(compared.country.provider, Some(country));
         assert_eq!(record.fix.country_code.as_deref(), Some(country));
         assert_eq!(record.time_zone.as_deref(), Some(zone));
     }

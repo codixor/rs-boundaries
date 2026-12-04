@@ -13,6 +13,8 @@ rs-boundaries = "0.3"
 
 Download one [release pack](https://github.com/codixor/rs-boundaries/releases/latest) and verify its SHA-256 against the release checksums. Each file is self-contained. The library makes no network requests.
 
+The downloads below are the published 0.3.0 baseline. For the reviewed world packs, build this branch with `bash scripts/packs.sh`.
+
 | File | Grid | Bytes | Suggested use |
 |---|---:|---:|---|
 | [boundaries.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.3.0/boundaries.bin) | 360×180 | 260,410 | Repeated city and GPS lookups |
@@ -49,7 +51,7 @@ By default, longitude ties within about 2.27 × 10⁻¹³ degrees of a grid or l
 
 For the three exact release files above, the reader uses [five continuous border segments](https://github.com/codixor/rs-boundaries/blob/v0.3.0/DATA-NOTICE.md) around South Lake Tahoe, Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for the original raster answers, including the original longitude truncation.
 
-On the sampled rs-geoip 0.5.0 city database all three grids now agree on 562,567 records. The default grid still disagrees with 87 nonempty provider results and returns 12 empty results. The grids still differ at 12,069 of 47,726 deliberately border-heavy vertex probes. These counts measure agreement. They do not establish geographic accuracy. See the [comparison procedure](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/BENCH.md).
+On the December rs-geoip snapshot, all three reviewed grids agree on every one of 562,567 city records. Four points have no match and 84 have different provider labels, including 46 flagged for policy review. Eleven previously unmatched or conflicting points now agree. This measures provider consistency. See [measurements and limitations](docs/BENCH.md).
 
 ## CLI and Rust builder
 
@@ -58,11 +60,12 @@ cargo install rs-boundaries --locked --features build
 boundaries info boundaries.bin
 boundaries lookup boundaries.bin 25.2048 55.2708
 boundaries build boundaries360x180.ser custom.bin
+boundaries build-world boundaries360x180.ser reviewed.bin
 ```
 
 The optional `build` feature provides `builder::from_reader` and `builder::from_bytes`. The converter consumes the [country-boundaries v2 raster format](https://github.com/westnordost/country-boundaries-rust/tree/4bcb9e7509c7011fc8aebc27554cf66db1e8e34c/data). It runs entirely in Rust and checks the resulting pack with the runtime reader. It requires already clipped raster geometry. The CLI writes and syncs a temporary file beside the destination before publishing without overwrite. A hard interruption can leave a temporary file. This does not guarantee directory durability after power loss.
 
-`area_ids()` lists all dictionary entries. `referenced_area_ids()` lists only IDs mentioned by cells, an upper bound on reachable IDs. Both CLI build and info report unused entries. All three release rasters declare 516 IDs and reference 515. RU-CHU has no candidate geometry in these sources. See the [format and limits](https://github.com/codixor/rs-boundaries/blob/main/docs/FORMAT.md).
+`area_ids()` lists all dictionary entries. `referenced_area_ids()` lists only IDs mentioned by cells, an upper bound on reachable IDs. Both CLI build and info report unused entries. The 0.3.0 rasters declare 516 IDs and reference 515. The new world packs add AQ to both counts. RU-CHU has no candidate geometry in these sources. See the [format and limits](https://github.com/codixor/rs-boundaries/blob/main/docs/FORMAT.md).
 
 ## Optional GeoJSON import
 
@@ -92,6 +95,25 @@ Use `geojson::from_document` for an already parsed document. Import validates po
 For sensitive border decisions, use `geojson::SourcePolygons::from_reader(reader, property, policy)` on the original plain or LZ4 document. Its `ids(latitude, longitude)` scans feature bounds and tests the original binary64 rings. Both neighbours can match on a shared edge. Use `near_edge(latitude, longitude, tolerance_degrees)` to flag points near a ring for review. This costs more memory and query time. The tolerance is planar and cannot account for survey errors. See the [per-grid comparison](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/BENCH.md).
 
 Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/FORMAT.md) also apply. Simplify or split large sources before import.
+
+## Reviewed world packs and country selection
+
+The Rust `build-world` command accepts the three pinned upstream rasters. It applies the reviewed changes described in [DATA-NOTICE.md](DATA-NOTICE.md). Small, medium and full files are 241,516, 295,537 and 366,397 bytes. The ordinary `build` command still converts arbitrary supported rasters. Both generations of release hashes activate the five existing local refinements. `with_source_semantics()` changes query behavior on the opened raster. Open a legacy file to recover legacy geometry.
+
+```rust
+use rs_boundaries::{Boundaries, CountryPolicy};
+# fn compare(db: &Boundaries) -> Result<(), rs_boundaries::Error> {
+let e = db.assess(43.0902, -79.0676, Some("CA"))?;
+let strict = e.select(CountryPolicy::RequireAgreement);
+let labelled_fallback = e.select(CountryPolicy::Provider);
+println!("{:?} {:?} {strict:?} {labelled_fallback:?}", e.status, e.ids);
+# Ok(())
+# }
+```
+
+Agreement means the provider occurs among all IDs. Strict selection also requires one unambiguous uppercase two-letter ID. Boundary selection requires a single such ID even on disagreement. Provider selection explicitly preserves the label. A missing provider, an unrepresented code, an empty point, a conflict and a policy review are distinct. Policy pairs are review hints, never aliases or decisions about sovereignty. A custom dictionary needs compatible country codes. Empty points stay empty even near land.
+
+With `geoip`, `assess_record` keeps the original approximate fix and clock alongside the comparison. For an offline build audit, run `cargo build --features geoip --example city_evidence` and pipe `target/debug/examples/city_evidence boundaries.bin city.bin` to the companion rs-geoip audit command. Use the same city file on both sides. The stream is for the standard world dictionary. It carries both file hashes and one ordered row per city, including IPv6-only cities.
 
 ## Optional rs-geoip integration
 
