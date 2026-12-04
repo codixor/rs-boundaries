@@ -41,12 +41,6 @@ fn compare_city_corpus() {
         let ids = grids
             .each_ref()
             .map(|g| g.ids_for_fix(&record.fix).unwrap().collect::<Vec<_>>());
-        if ids[0] != ids[2] || ids[1] != ids[2] {
-            eprintln!(
-                "cross-grid disagreement for city sample {}: {ids:?}",
-                different + 1
-            );
-        }
         different += usize::from(ids[0] != ids[2] || ids[1] != ids[2]);
         empty += usize::from(ids[2].is_empty());
         if let Some(provider) = record.fix.country_code.as_deref() {

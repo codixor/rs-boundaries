@@ -75,4 +75,3 @@ def joins(directory, zones):
             assert west < line.bounds[0] and line.bounds[2] < east
             result[width, state] = (bottom.x, top.x, a.covers(geo.Point(east, (south+north)/2)))
     return result
-
