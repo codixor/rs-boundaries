@@ -6,3 +6,4 @@
 *.bin
 *.ser
 *.profraw
+scripts/__pycache__/

@@ -10,9 +10,9 @@ cargo-fuzz = true
 [workspace]
 [dependencies]
 libfuzzer-sys = "0.4"
-rs-boundaries = { path = "..", features = ["build"] }
+rs-boundaries = { path = "..", features = ["geojson-lz4"] }
 crc32fast = "1.5"
-lz4_flex = { version = "0.14.2", default-features = false, features = ["std","safe-encode","safe-decode","checked-decode"] }
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std","frame","safe-encode","safe-decode","checked-decode"] }
 
 [[bin]]
 name = "reader"
@@ -24,6 +24,13 @@ bench = false
 [[bin]]
 name = "builder"
 path = "fuzz_targets/builder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "importer"
+path = "fuzz_targets/importer.rs"
 test = false
 doc = false
 bench = false

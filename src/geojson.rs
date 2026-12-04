@@ -2,11 +2,15 @@
 //! at lookup time. Coordinates are longitude first in the input document.
 use crate::{Error, budget, builder, valid_id};
 use geo::{
-    Area, BooleanOps, BoundingRect, Coord, CoordsIter, LineString, MultiPolygon, Polygon, Rect,
-    Validation,
+    Area, BooleanOps, BoundingRect, Coord, CoordsIter, Distance, Euclidean, Intersects, LineString,
+    MultiPolygon, Point, Polygon, Rect, Validation,
 };
 use rs_geojson::{Feature, GeoJson, Geometry, Object, Position};
-use std::{collections::BTreeMap, fmt, io::Read};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    io::Read,
+};
 
 /// The stage that rejected an import. Diagnostics never include source values.
 #[derive(Debug)]
@@ -60,19 +64,54 @@ pub fn from_reader(reader: impl Read, width: usize, property: Option<&str>) -> R
 /// Smaller planar areas sort first. Split antimeridian crossings before import.
 /// Altitude, properties other than the selected ID and foreign members are discarded.
 pub fn from_document(doc: &GeoJson, width: usize, property: Option<&str>) -> Result<Vec<u8>> {
+    from_document_with_policy(doc, width, property, LongitudePolicy::RequireSplit)
+}
+
+/// Interpretation of an edge spanning more than 180 degrees of longitude.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LongitudePolicy {
+    /// Reject ambiguous edges. Split short crossings at the antimeridian.
+    #[default]
+    RequireSplit,
+    /// Follow the literal straight segment in longitude/latitude space (RFC 7946).
+    /// For example, a segment from -100 to +100 passes through Greenwich.
+    Cartesian,
+}
+
+/// Import a document with an explicit long-edge policy.
+pub fn from_document_with_policy(
+    doc: &GeoJson,
+    width: usize,
+    property: Option<&str>,
+    policy: LongitudePolicy,
+) -> Result<Vec<u8>> {
     if !matches!(width, 60 | 180 | 360) {
         return Err(Invalid("expected grid width 60, 180 or 360"));
     }
+    let mut grid = Grid::new(width);
+    for (id, polygons) in regions(doc, property, policy)? {
+        grid.sizes.insert(id.clone(), polygons.unsigned_area());
+        grid.insert(&id, &polygons)?;
+    }
+    grid.encode()
+}
+
+fn regions(
+    doc: &GeoJson,
+    property: Option<&str>,
+    policy: LongitudePolicy,
+) -> Result<Vec<(String, MultiPolygon)>> {
     let features = match doc.root() {
         Object::Feature(f) => std::slice::from_ref(f),
         Object::FeatureCollection(features) if !features.is_empty() => features,
         _ => return Err(Invalid("expected a feature or nonempty feature collection")),
     };
     budget(features.len(), 4096)?;
-    let mut grid = Grid::new(width);
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::with_capacity(features.len());
     for feature in features {
         let id = identifier(feature, property)?;
-        if !valid_id(&id) || grid.sizes.contains_key(&id) {
+        if !valid_id(&id) || !seen.insert(id.clone()) {
             return Err(Invalid(
                 "expected unique 1–32 byte alphanumeric or hyphen IDs",
             ));
@@ -86,7 +125,7 @@ pub fn from_document(doc: &GeoJson, width: usize, property: Option<&str>) -> Res
             parts
                 .iter()
                 .map(|p| {
-                    let mut rings = p.iter().map(|r| line(r));
+                    let mut rings = p.iter().map(|r| line(r, policy));
                     let exterior = rings.next().ok_or(Invalid("missing exterior"))??;
                     Ok(Polygon::new(exterior, rings.collect::<Result<Vec<_>>>()?))
                 })
@@ -95,10 +134,85 @@ pub fn from_document(doc: &GeoJson, width: usize, property: Option<&str>) -> Res
         if !polygons.is_valid() || polygons.unsigned_area() <= 0. {
             return Err(Invalid("invalid polygon topology"));
         }
-        grid.sizes.insert(id.clone(), polygons.unsigned_area());
-        grid.insert(&id, &polygons)?;
+        result.push((id, polygons));
     }
-    grid.encode()
+    Ok(result)
+}
+
+/// Planar lookups on the original binary64 polygons, without clipping or
+/// quantization. Retains more memory and scans features on each lookup.
+pub struct SourcePolygons {
+    regions: Vec<(String, MultiPolygon, Rect)>,
+}
+
+impl SourcePolygons {
+    /// Read plain GeoJSON or, with the appropriate feature, one LZ4 frame.
+    pub fn from_reader(
+        reader: impl Read,
+        property: Option<&str>,
+        policy: LongitudePolicy,
+    ) -> Result<Self> {
+        Self::from_document(&GeoJson::from_reader(reader)?, property, policy)
+    }
+
+    /// Keep the original geometry, including features too thin for CBX2.
+    pub fn from_document(
+        doc: &GeoJson,
+        property: Option<&str>,
+        policy: LongitudePolicy,
+    ) -> Result<Self> {
+        let mut regions = regions(doc, property, policy)?;
+        regions.sort_by_cached_key(|(_, p)| p.unsigned_area().to_bits());
+        let regions = regions
+            .into_iter()
+            .map(|(id, poly)| {
+                let bounds = poly.bounding_rect().ok_or(Invalid("empty polygon"))?;
+                Ok((id, poly, bounds))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self { regions })
+    }
+
+    /// Smaller areas first, with input order for ties. A point exactly on
+    /// a shared edge belongs to both features. Test both dateline spellings.
+    pub fn ids(
+        &self,
+        lat: f64,
+        lon: f64,
+    ) -> std::result::Result<impl Iterator<Item = &str>, Error> {
+        let x = crate::index::longitude(lat, lon).ok_or(Error::Coordinate)?;
+        Ok(self.regions.iter().filter_map(move |(id, poly, bounds)| {
+            let hit = |p: Point| bounds.intersects(&p) && poly.intersects(&p);
+            (hit(Point::new(x, lat)) || (x == -180. && hit(Point::new(180., lat))))
+                .then_some(id.as_str())
+        }))
+    }
+
+    /// Flag proximity to any original ring, including holes, within a
+    /// caller-selected planar tolerance in degrees. This is a review aid,
+    /// not a geodesic distance or a guarantee about the underlying survey.
+    pub fn near_edge(
+        &self,
+        lat: f64,
+        lon: f64,
+        tolerance: f64,
+    ) -> std::result::Result<bool, Error> {
+        let x = crate::index::longitude(lat, lon).ok_or(Error::Coordinate)?;
+        if !tolerance.is_finite() || tolerance < 0. {
+            return Err(Error::Coordinate);
+        }
+        Ok(self.regions.iter().any(|(_, poly, _)| {
+            poly.0.iter().any(|p| {
+                std::iter::once(p.exterior())
+                    .chain(p.interiors())
+                    .any(|ring| {
+                        [x, x - 360., x + 360.]
+                            .into_iter()
+                            .any(|lon| Euclidean.distance(&Point::new(lon, lat), ring) <= tolerance)
+                    })
+            })
+        }))
+    }
 }
 
 fn identifier(feature: &Feature, key: Option<&str>) -> Result<String> {
@@ -117,10 +231,11 @@ fn identifier(feature: &Feature, key: Option<&str>) -> Result<String> {
             .ok_or(missing)
     }
 }
-fn line(points: &[Position]) -> Result<LineString> {
-    if points
-        .windows(2)
-        .any(|p| (p[0].longitude - p[1].longitude).abs() > 180.)
+fn line(points: &[Position], policy: LongitudePolicy) -> Result<LineString> {
+    if policy == LongitudePolicy::RequireSplit
+        && points
+            .windows(2)
+            .any(|p| (p[0].longitude - p[1].longitude).abs() > 180.)
     {
         return Err(Invalid("split antimeridian crossings before import"));
     }

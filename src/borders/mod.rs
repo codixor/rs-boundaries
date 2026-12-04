@@ -1,4 +1,4 @@
-//! Local refinements for the exact published grids. See DATA-NOTICE.md.
+//! Continuous boundary segments for the exact published grids. See DATA-NOTICE.md.
 mod data;
 pub(crate) use data::WINDOWS;
 use sha2::{Digest, Sha256};
@@ -11,20 +11,30 @@ pub(crate) fn recognized(bytes: &[u8]) -> bool {
 pub(crate) struct Window {
     pub(crate) bounds: [f64; 4],
     pub(crate) ids: [&'static str; 2],
-    // Closed exterior in millionths of a degree. The second area is the
-    // complement inside this two-jurisdiction window.
-    ring: &'static [(i32, i32)],
+    east_inside: bool,
+    // Longitudes where the original shared edge crosses south and north,
+    // for each of the three grids. The generator checks both adjacent areas.
+    joins: [[f64; 2]; 3],
+    line: &'static [(f64, f64)],
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Side {
     index: u8,
+    grid: u8,
     outside: bool,
     duplicate: bool,
 }
 impl Side {
-    pub(crate) fn new(index: usize, side: usize, duplicate: bool) -> Self {
+    pub(crate) fn new(index: usize, side: usize, duplicate: bool, width: usize) -> Self {
+        let grid = match width {
+            60 => 0,
+            180 => 1,
+            360 => 2,
+            _ => unreachable!("validated grid"),
+        };
         Self {
             index: index as u8,
+            grid,
             outside: side == 1,
             duplicate,
         }
@@ -32,29 +42,73 @@ impl Side {
     pub(crate) fn hit(self, lat: f64, lon: f64) -> Option<bool> {
         let window = &WINDOWS[self.index as usize];
         let [west, south, east, north] = window.bounds;
-        // Compare window edges and polygon edges at the same precision.
-        let nano = |value: f64| (value * 1e9).round() as i64;
-        let (x, y) = (nano(lon), nano(lat));
-        if !(nano(west)..nano(east)).contains(&x) || !(nano(south)..nano(north)).contains(&y) {
+        if !(west..east).contains(&lon) || !(south..north).contains(&lat) {
             return None;
         }
-        // Multiple source fragments can represent the same jurisdiction.
-        // Only its first candidate owns the replacement inside the window.
         if self.duplicate {
             return Some(false);
         }
-        let mut inside = false;
-        for edge in window.ring.windows(2) {
-            let [(a, b), (c, d)] =
-                [edge[0], edge[1]].map(|(u, v)| (i64::from(u) * 1000, i64::from(v) * 1000));
+        let (x, y) = (lon, lat);
+        let [start, end] = window.joins[self.grid as usize];
+        // Follow a single open line from the original southern crossing,
+        // through the government vertices, back to the northern crossing.
+        // Both candidates use the same half-open ray and complementary sides.
+        let mut inside = window.east_inside;
+        let (mut a, mut b) = (start, south);
+        for (c, d) in window.line.iter().copied().chain([(end, north)]) {
             if (b > y) != (d > y) {
-                // Differences within these windows are below 0.1 degrees.
                 let cross = (c - a) * (y - b) - (x - a) * (d - b);
-                if (d > b && cross > 0) || (d < b && cross < 0) {
+                if (d > b && cross > 0.) || (d < b && cross < 0.) {
                     inside = !inside
                 }
             }
+            (a, b) = (c, d);
         }
         Some(inside != self.outside)
+    }
+}
+
+#[test]
+#[ignore = "requires the three release packs"]
+fn continuous_joins() {
+    let root = std::path::PathBuf::from(std::env::var_os("BOUNDARY_PACKS").unwrap());
+    for (grid, name) in [
+        "boundaries-small.bin",
+        "boundaries-medium.bin",
+        "boundaries.bin",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let db = crate::Boundaries::open(root.join(name)).unwrap();
+        assert!(db.has_border_refinements());
+        for w in WINDOWS {
+            let [west, south, east, north] = w.bounds;
+            let [start, end] = w.joins[grid];
+            // Immediately above and below each join, verify BOTH sides of
+            // the crossing against the known orientation, including the cut.
+            for (x, y) in [(start, south), (end, north)] {
+                for lat in [y - 1e-9, y.next_down(), y, y.next_up(), y + 1e-9] {
+                    for (lon, inside) in [(x - 1e-7, !w.east_inside), (x + 1e-7, w.east_inside)] {
+                        assert_eq!(
+                            db.is_in(lat, lon, w.ids[0]).unwrap(),
+                            inside,
+                            "{name} {lat} {lon}"
+                        );
+                        assert_eq!(db.is_in(lat, lon, w.ids[1]).unwrap(), !inside);
+                    }
+                }
+            }
+            for i in 0..100 {
+                let y = south + (north - south) * (f64::from(i) + 0.5) / 100.;
+                for x in [west, east] {
+                    assert!(
+                        db.ids(y, x - 1e-8)
+                            .unwrap()
+                            .eq(db.ids(y, x + 1e-8).unwrap())
+                    );
+                }
+            }
+        }
     }
 }

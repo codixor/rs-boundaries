@@ -5,6 +5,8 @@ fn main() -> std::io::Result<()> {
     use std::fs;
     fs::create_dir_all("corpus/builder")?;
     fs::create_dir_all("corpus/reader")?;
+    fs::create_dir_all("corpus/importer")?;
+    fs::write("corpus/importer/square", [0, 0, 1, 2])?;
     let source = common::fixture();
     let pack = rs_boundaries::builder::from_bytes(&source).unwrap();
     let n = u32::from_le_bytes(pack[4..8].try_into().unwrap()) as usize;

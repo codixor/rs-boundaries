@@ -2,6 +2,24 @@ use crate::{Error, MAGIC, MAX_FILE, MAX_RAW, read_limit, valid_id};
 use crate::{borders, budget};
 use lz4_flex::block;
 use std::{collections::BTreeSet, fs::File, io::Read, ops::Range, path::Path};
+#[inline]
+pub(crate) fn longitude(lat: f64, lon: f64) -> Option<f64> {
+    if !(-90.0..=90.0).contains(&lat) || !lon.is_finite() {
+        return None;
+    }
+    let mut lon = if (-180.0..180.0).contains(&lon) {
+        lon
+    } else {
+        lon % 360.0
+    };
+    if lon >= 180.0 {
+        lon -= 360.0
+    } else if lon < -180.0 {
+        lon += 360.0
+    }
+    Some(lon)
+}
+
 struct Input<'a>(&'a [u8]);
 impl<'a> Input<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
@@ -38,10 +56,13 @@ impl<'a> Input<'a> {
         }
     }
 }
+// Keep 24 fractional bits through the ray test. Products of a scaled
+// coordinate difference and a u16 edge delta remain below 2^56.
+const SCALE: i64 = 1 << 24;
 const TIE: f64 = 1024.0 * f64::EPSILON;
 #[derive(Clone, Copy)]
 struct Position {
-    local: (u16, u16),
+    local: (i64, i64),
     lat: f64,
     lon: f64,
 }
@@ -123,7 +144,7 @@ impl Boundaries {
         Self::from_bytes(&read_limit(reader, MAX_FILE)?)
     }
     /// Decode a complete CBX2 pack. The input may be dropped afterwards.
-    /// The default stabilizes longitude ties and refines four local borders
+    /// The default stabilizes longitude ties and refines five local borders
     /// in the recognized release packs. See [Self::with_source_semantics].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > MAX_FILE {
@@ -346,7 +367,7 @@ impl Boundaries {
                     if !area.partial || area.border.is_some() {
                         return Err(Error::InvalidData);
                     }
-                    area.border = Some(borders::Side::new(index, side, seen[side]));
+                    area.border = Some(borders::Side::new(index, side, seen[side], self.w));
                     seen[side] = true;
                 }
             }
@@ -358,19 +379,7 @@ impl Boundaries {
     }
     #[inline]
     fn cell(&self, lat: f64, lon: f64) -> Option<(usize, usize, f64)> {
-        if !(-90.0..=90.0).contains(&lat) || !lon.is_finite() {
-            return None;
-        }
-        let mut lon = if (-180.0..180.0).contains(&lon) {
-            lon
-        } else {
-            lon % 360.0
-        };
-        if lon >= 180.0 {
-            lon -= 360.0
-        } else if lon < -180.0 {
-            lon += 360.0
-        }
+        let mut lon = longitude(lat, lon)?;
         let w = self.w as f64;
         let h = w / 2.0;
         // Keep the reference multiply/divide order near grid edges. For a positive
@@ -410,13 +419,21 @@ impl Boundaries {
     }
     // One conversion per query, shared by every fragment in the cell.
     #[inline]
-    fn local(&self, (u, v): (f64, f64)) -> (u16, u16) {
-        let w = self.w as f64;
-        let h = w / 2.;
-        (
-            ((u + if self.source { 0. } else { TIE }) * w * 65535. / 360.) as u16,
-            (v * h * 65535. / 180.) as u16,
-        )
+    fn local(&self, (u, v): (f64, f64)) -> (i64, i64) {
+        let x = u * self.w as f64 * 65535. / 360.;
+        let y = v * (self.w / 2) as f64 * 65535. / 180.;
+        if self.source {
+            return (i64::from(x as u16) * SCALE, i64::from(y as u16) * SCALE);
+        }
+        let fixed = |t: f64| (t * SCALE as f64).round() as i64;
+        // Wrapped decimal spellings can straddle an exact integer vertex.
+        let nearest = x.round();
+        let x = if (x - nearest).abs() <= TIE * 65535. / self.step {
+            nearest
+        } else {
+            x
+        };
+        (fixed(x), fixed(y))
     }
     #[inline]
     fn hit(&self, a: &Area, p: Position) -> bool {
@@ -430,22 +447,27 @@ impl Boundaries {
         if !a.partial {
             return true;
         }
+        let fixed = |v: u16| i64::from(v) * SCALE;
         let mut score = 0;
         for r in &self.rings[a.rings.range()] {
-            if (x < r.lo.0) | (x >= r.hi.0) | (y < r.lo.1) | (y >= r.hi.1) {
+            if (x < fixed(r.lo.0))
+                | (x >= fixed(r.hi.0))
+                | (y < fixed(r.lo.1))
+                | (y >= fixed(r.hi.1))
+            {
                 continue;
             }
             let span = match r.scan {
                 Scan::Direct(s) => s,
-                Scan::Bands(first) => self.bands[first as usize + (y >> 13) as usize],
+                Scan::Bands(first) => self.bands[first as usize + ((y / SCALE) >> 13) as usize],
             };
             let mut wind = 0i32;
             for e in &self.edges[span.range()] {
                 // Widen before subtraction. A full-width cross product exceeds i32.
                 // The half-open interval counts a vertex on the ray only once.
-                let left = (i64::from(y) - i64::from(e.lo)) * (i64::from(e.x1) - i64::from(e.x0));
-                let right = (i64::from(x) - i64::from(e.x0)) * i64::from(e.hi - e.lo);
-                let crosses = (y >= e.lo) & (y < e.hi) & (left > right);
+                let left = (y - fixed(e.lo)) * (i64::from(e.x1) - i64::from(e.x0));
+                let right = (x - fixed(e.x0)) * i64::from(e.hi - e.lo);
+                let crosses = (y >= fixed(e.lo)) & (y < fixed(e.hi)) & (left > right);
                 wind += i32::from(crosses) * i32::from(e.sign);
             }
             if wind != 0 {
@@ -513,9 +535,19 @@ impl Boundaries {
     }
     fn cells(&self, b: Bounds) -> impl Iterator<Item = &[Area]> {
         // Bounds validates both endpoints before construction.
-        let (west, south, west_lon) = self.cell(b.south, b.west).expect("validated bounds");
-        let (east, north, east_lon) = self.cell(b.north, b.east).expect("validated bounds");
-        let width = if (b.east - b.west).abs() >= 360. || (west == east && west_lon > east_lon) {
+        // Compute the directed span before snapping. Endpoints in the same
+        // column can describe a short interval or nearly a complete turn.
+        let delta = b.east - b.west;
+        let span = if delta.abs() >= 360. {
+            360.
+        } else if delta < 0. {
+            360. + delta
+        } else {
+            delta
+        };
+        let (west, south, _) = self.cell(b.south, b.west).expect("validated bounds");
+        let (east, north, _) = self.cell(b.north, b.east).expect("validated bounds");
+        let width = if span >= 360. || (west == east && span > 180.) {
             self.w
         } else {
             (east + self.w - west) % self.w + 1

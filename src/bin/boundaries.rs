@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     const USAGE: &str = concat!(
         "usage: boundaries lookup PACK LAT LON | info PACK | build INPUT.ser NEW.bin (build feature)",
-        " | import-geojson INPUT NEW.bin WIDTH [ID_PROPERTY] (geojson feature)"
+        " | import-geojson INPUT NEW.bin WIDTH [ID_PROPERTY] [--cartesian] (geojson feature)"
     );
     match args.as_slice() {
         [cmd, path, lat, lon] if cmd == "lookup" => {
@@ -56,14 +56,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             save(output.as_ref(), &pack)?;
         }
         #[cfg(feature = "geojson")]
-        [cmd, input, output, width, rest @ ..] if cmd == "import-geojson" && rest.len() <= 1 => {
+        [cmd, input, output, width, rest @ ..] if cmd == "import-geojson" => {
+            use rs_boundaries::geojson::{LongitudePolicy, from_document_with_policy};
+            let (rest, policy) = match rest {
+                [props @ .., flag] if flag == "--cartesian" => (props, LongitudePolicy::Cartesian),
+                _ => (rest, LongitudePolicy::RequireSplit),
+            };
+            if rest.len() > 1 {
+                return Err(USAGE.into());
+            }
             let width = width.to_str().ok_or("invalid grid width")?.parse()?;
             let property = rest
                 .first()
                 .map(|p| p.to_str().ok_or("invalid property name"))
                 .transpose()?;
-            let pack =
-                rs_boundaries::geojson::from_reader(std::fs::File::open(input)?, width, property)?;
+            let pack = from_document_with_policy(
+                &rs_geojson::GeoJson::from_reader(std::fs::File::open(input)?)?,
+                width,
+                property,
+                policy,
+            )?;
             save(output.as_ref(), &pack)?;
         }
         _ => return Err(USAGE.into()),
