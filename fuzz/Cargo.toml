@@ -1,0 +1,32 @@
+[package]
+name = "rs-boundaries-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+[dependencies]
+libfuzzer-sys = "0.4"
+rs-boundaries = { path = "..", features = ["build"] }
+crc32fast = "1.5"
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std","safe-encode","safe-decode","checked-decode"] }
+
+[[bin]]
+name = "reader"
+path = "fuzz_targets/reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "builder"
+path = "fuzz_targets/builder.rs"
+test = false
+doc = false
+bench = false
+
+[lints.rust]
+unsafe_code = "forbid"
