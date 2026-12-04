@@ -57,3 +57,9 @@ Collected lookup was faster in all nine cases on this run. Opening the two small
 All 1,402,233 source-mode queries matched upstream. All 111,893 grid vertex probes were stable under both wraps. The revised default differed from source mode at 5,851 small, 6,778 medium and 7,985 default grid vertices. All 900,000 timed inputs agreed.
 
 The city snapshot above had SHA-256 `55cb01e34f6ec7bc2903fe87e7f881d494373fc4a99604650d1805f20b2ef290`.
+
+## GeoJSON importer compatibility
+
+On Windows x64 with Rust 1.100, I wrapped the four clipped government polygons described in DATA-NOTICE.md as separate features with IDs US-IN, US-TX, US-SC and AT. The plain input was 11,140 bytes. Import at width 360 produced a 1,003-byte CBX2 file. The unmodified crates.io rs-boundaries 0.1.0 CLI opened it and returned the expected ID at all four review coordinates. This small fixture contains only one side of each border and is unsuitable as a world database.
+
+The integration tests also compare pack bytes from plain and LZ4-framed input and exercise holes, disjoint parts, grid seams, split antimeridian polygons and numeric IDs.

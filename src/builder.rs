@@ -6,7 +6,7 @@ use std::{
     io::Read,
 };
 
-const MAX_SOURCE: usize = 16 << 20;
+pub(crate) const MAX_SOURCE: usize = 16 << 20;
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Copy)]
