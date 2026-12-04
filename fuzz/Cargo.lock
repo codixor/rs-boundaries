@@ -390,7 +390,7 @@ checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
 
 [[package]]
 name = "rs-boundaries"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crc32fast",
  "geo",
@@ -418,9 +418,9 @@ checksum = "21b298a077223c19e5e24bb8389966c8a8a593415e3cc73fbcd9756ac745637a"
 
 [[package]]
 name = "rs-geojson"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d499e449f538d5c246df5b1076bde594cf82c95cd16accdc95d40be7f41a3e0"
+checksum = "bb3cc262f8971196aa023a1e4dd82e13b94e638a4872383dbfdf0034fb73f873"
 dependencies = [
  "lz4_flex",
  "rs-json",

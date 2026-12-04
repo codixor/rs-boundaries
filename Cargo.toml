@@ -1,6 +1,6 @@
 [package]
 name = "rs-boundaries"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Offline country and subdivision lookup from coordinates using compact single-file LZ4 boundary packs"
@@ -21,7 +21,7 @@ geojson-lz4 = ["geojson", "rs-geojson/lz4"]
 geoip = ["dep:rs-geoip"]
 
 [dependencies]
-rs-geojson = { version = "0.1", optional = true }
+rs-geojson = { version = "0.1.1", optional = true }
 geo = { version = "0.34", default-features = false, optional = true }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
 crc32fast = "1.5"

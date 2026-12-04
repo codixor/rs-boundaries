@@ -85,3 +85,22 @@ still round vertices. The recognized packs use additional government geometry on
 in the five documented corridors, with approximate straight transitions.
 
 Run `cargo test --all-features --test precision -- --nocapture` to repeat the custom comparison.
+
+## 0.3.0 reader on Linux x64
+
+The [review run](https://github.com/codixor/rs-boundaries/actions/runs/47364750176)
+measured collected IDs in nanoseconds per query. Each entry shows upstream → rs-boundaries.
+
+| Width | World | Mixed cells | Cities |
+|---|---:|---:|---:|
+| 60 | 91.75 → 76.04 | 154.33 → 119.46 | 224.33 → 160.20 |
+| 180 | 64.13 → 62.49 | 126.20 → 114.89 | 93.78 → 98.69 |
+| 360 | 97.56 → 65.86 | 126.31 → 123.83 | 71.38 → 74.72 |
+
+The new reader was faster in seven of nine comparisons. City collection was slower
+on the two finer grids. Timings vary by host. The default differed from source mode
+on 33 of 900,000 timed inputs. Source mode matched all 1,402,233 upstream probes.
+Both longitude wraps agreed on 111,893 vertex probes. The grids differed at
+12,069 of 47,726 finest-grid vertices. Across the same city snapshot as above,
+the grids agreed on all records, including 12 empty results. There were 87
+nonempty disagreements with the provider.
