@@ -129,3 +129,36 @@ fn clipping_a_concave_polygon_can_leave_two_islands() {
         assert_eq!(db.is_in(lat, lon, "U").unwrap(), inside);
     }
 }
+
+#[test]
+fn importer_checks_box_dimensions_before_clipping() {
+    let data=br#"{"type":"Feature","id":"XY","bbox":[0,0,0,1,1,5],"properties":null,"geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}}"#;
+    assert!(matches!(
+        geojson::from_reader(&data[..], 60, None),
+        Err(geojson::ImportError::Input(_))
+    ));
+}
+
+#[cfg(feature = "geojson-lz4")]
+#[test]
+fn importer_reads_the_whole_frame_across_empty_blocks() {
+    // Independent LZ4 frame with stored blocks and no optional checksums.
+    let mut frame = vec![4, 34, 77, 24, 0x60, 0x40, 0x82];
+    for part in [&DATA[..20], &[][..], &DATA[20..], &[][..]] {
+        frame.extend((0x8000_0000u32 | part.len() as u32).to_le_bytes());
+        frame.extend(part);
+    }
+    frame.extend([0; 4]);
+    assert_eq!(
+        geojson::from_reader(&frame[..], 60, None).unwrap(),
+        geojson::from_reader(DATA, 60, None).unwrap()
+    );
+    frame.truncate(frame.len() - 4);
+    frame.extend(0x8000_0001u32.to_le_bytes());
+    frame.push(b'x');
+    frame.extend([0; 4]);
+    assert!(matches!(
+        geojson::from_reader(&frame[..], 60, None),
+        Err(geojson::ImportError::Input(_))
+    ));
+}

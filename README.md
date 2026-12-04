@@ -8,16 +8,16 @@ Rust 1.100 · First-party unsafe code forbidden · MIT or Apache-2.0 code · ODb
 
 ```toml
 [dependencies]
-rs-boundaries = "0.2"
+rs-boundaries = "0.3"
 ```
 
 Download one [release pack](https://github.com/codixor/rs-boundaries/releases/latest) and verify its SHA-256 against the release checksums. Each file is self-contained. The library makes no network requests.
 
 | File | Grid | Bytes | Suggested use |
 |---|---:|---:|---|
-| [boundaries.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.2.0/boundaries.bin) | 360×180 | 260,410 | Repeated city and GPS lookups |
-| [boundaries-medium.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.2.0/boundaries-medium.bin) | 180×90 | 198,499 | Smaller in-memory index |
-| [boundaries-small.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.2.0/boundaries-small.bin) | 60×30 | 151,340 | Smallest download |
+| [boundaries.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.3.0/boundaries.bin) | 360×180 | 260,410 | Repeated city and GPS lookups |
+| [boundaries-medium.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.3.0/boundaries-medium.bin) | 180×90 | 198,499 | Smaller in-memory index |
+| [boundaries-small.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.3.0/boundaries-small.bin) | 60×30 | 151,340 | Smallest download |
 
 ```rust
 use rs_boundaries::{Boundaries, Bounds};
@@ -35,7 +35,7 @@ fn main() -> Result<(), rs_boundaries::Error> {
 }
 ```
 
-Use `Boundaries::from_bytes(include_bytes!("boundaries.bin"))` to embed a pack in your own binary. The crate includes four small border polygons. It requires a separate world pack. Opening expands one LZ4 block to a checked index. Keep the instance alive for repeated queries.
+Use `Boundaries::from_bytes(include_bytes!("boundaries.bin"))` to embed a pack in your own binary. The crate includes five local border refinements. It requires a separate world pack. Opening expands one LZ4 block to a checked index. Keep the instance alive for repeated queries.
 
 Latitude must be finite and between −90 and 90 degrees. Finite longitudes wrap. A valid point may return no IDs or multiple matches. A subdivision may come first. Matching preserves the source's clipped fragments and order. The underlying simplified boundaries target land and include selected subdivisions. Treat disputed areas, offshore positions and points close to borders with care.
 
@@ -45,11 +45,11 @@ Box queries operate on touched grid cells. `intersecting_ids` returns candidates
 
 The three grids simplify borders independently. For official dates or jurisdiction, ask for confirmation near borders, when IDs disagree or when there is no match. A larger grid can still give the wrong state.
 
-By default, longitude ties within about 2.27 × 10⁻¹³ degrees of a grid or local integer boundary go east. This handles ordinary decimal wraps such as 104.2° and 464.2°. Very large inputs can lose precision before lookup. Latitude and the original pack bytes are unchanged.
+By default, longitude ties within about 2.27 × 10⁻¹³ degrees of a grid or local integer boundary go east. This handles ordinary decimal wraps such as 104.2° and 464.2°. Very large inputs can lose precision before lookup. The reader keeps fractional coordinates through polygon tests. Original pack bytes are unchanged.
 
-For the three exact release files above, the reader uses [four finer border polygons](https://github.com/codixor/rs-boundaries/blob/v0.2.0/DATA-NOTICE.md) around Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for the original raster answers, including the original longitude truncation.
+For the three exact release files above, the reader uses [five continuous border segments](https://github.com/codixor/rs-boundaries/blob/v0.3.0/DATA-NOTICE.md) around South Lake Tahoe, Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for the original raster answers, including the original longitude truncation.
 
-On the sampled rs-geoip 0.5.0 city database all three grids now agree on 562,567 records. The default grid still disagrees with 87 nonempty provider results and returns 12 empty results. The grids still differ at 10,431 of 47,726 deliberately border-heavy vertex probes. These counts measure agreement, not geographic accuracy. See the [comparison procedure](https://github.com/codixor/rs-boundaries/blob/v0.2.0/docs/BENCH.md).
+On the sampled rs-geoip 0.5.0 city database all three grids now agree on 562,567 records. The default grid still disagrees with 87 nonempty provider results and returns 12 empty results. The grids still differ at 12,069 of 47,726 deliberately border-heavy vertex probes. These counts measure agreement. They do not establish geographic accuracy. See the [comparison procedure](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/BENCH.md).
 
 ## CLI and Rust builder
 
@@ -66,7 +66,7 @@ The optional `build` feature provides `builder::from_reader` and `builder::from_
 
 ## Optional GeoJSON import
 
-Enable `geojson` for plain JSON or `geojson-lz4` for both plain JSON and standard LZ4 frames. These build-time features use [rs-geojson](https://crates.io/crates/rs-geojson) and the Rust `geo` library. The resulting CBX2 file works with the ordinary default reader. An app can ship just that pack.
+Enable `geojson` for plain JSON or `geojson-lz4` for both plain JSON and standard LZ4 frames. These optional features use [rs-geojson 0.1.1](https://crates.io/crates/rs-geojson/0.1.1) and the Rust `geo` library. The resulting CBX2 file works with the ordinary default reader. An app can ship just that pack.
 
 ```sh
 cargo run --features geojson --bin boundaries -- import-geojson areas.geojson areas.bin 360
@@ -74,7 +74,7 @@ cargo run --features geojson-lz4 --bin boundaries -- import-geojson areas.geojso
 cargo run --bin boundaries -- lookup areas.bin 25.2048 55.2708
 ```
 
-The last argument optionally selects a string property. Otherwise each feature needs a top-level string or numeric ID. IDs must be unique, case-sensitive and contain 1–32 ASCII letters, digits or hyphens. Supply a Feature or FeatureCollection of Polygons and MultiPolygons in longitude, latitude order. Group disconnected parts of one ID in a MultiPolygon. Split dateline crossings first. Altitude and extra properties stay in the source document.
+The optional ID argument selects a string property. Otherwise each feature needs a top-level string or numeric ID. IDs must be unique, case-sensitive and contain 1–32 ASCII letters, digits or hyphens. Supply a Feature or FeatureCollection of Polygons and MultiPolygons in longitude, latitude order. Group disconnected parts of one ID in a MultiPolygon. By default, split dateline crossings first. For deliberate Cartesian edges longer than 180°, append `--cartesian` or use `geojson::from_document_with_policy` with `LongitudePolicy::Cartesian`. In that mode −100° to +100° crosses Greenwich. Altitude and extra properties stay in the source document.
 
 ```rust
 # #[cfg(feature = "geojson")]
@@ -89,7 +89,9 @@ assert!(db.is_in(0.5, 0.5, "AA")?);
 
 Use `geojson::from_document` for an already parsed document. Import validates polygon topology, clips each part to cells, rounds to local 16-bit coordinates and checks the quantized polygons again. Smaller planar areas sort first. A fine grid reduces rounding error. Thin fragments or holes may collapse and cause an import error. Borders remain approximate, especially on cell edges. Keep the original GeoJSON when attributes or exact coordinates matter.
 
-Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](https://github.com/codixor/rs-boundaries/blob/v0.2.0/docs/FORMAT.md) also apply. Simplify or split large sources before import.
+For sensitive border decisions, use `geojson::SourcePolygons::from_reader(reader, property, policy)` on the original plain or LZ4 document. Its `ids(latitude, longitude)` scans feature bounds and tests the original binary64 rings. Both neighbours can match on a shared edge. Use `near_edge(latitude, longitude, tolerance_degrees)` to flag points near a ring for review. This costs more memory and query time. The tolerance is planar and cannot account for survey errors. See the [per-grid comparison](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/BENCH.md).
+
+Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/FORMAT.md) also apply. Simplify or split large sources before import.
 
 ## Optional rs-geoip integration
 
@@ -115,4 +117,4 @@ The script fetches the pinned source files and verifies input and output hashes.
 
 ## Attribution
 
-Release databases contain © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Retain attribution when using or distributing the data. See [DATA-NOTICE.md](https://github.com/codixor/rs-boundaries/blob/main/DATA-NOTICE.md). The Rust crate code is dual licensed under MIT or Apache-2.0. The unsafe prohibition covers this project's code. Dependencies have their own implementations and licences.
+Release databases contain © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Retain attribution when using or distributing the data. See [DATA-NOTICE.md](https://github.com/codixor/rs-boundaries/blob/v0.3.0/DATA-NOTICE.md). The Rust crate code is dual licensed under MIT or Apache-2.0. The unsafe prohibition covers this project's code. Dependencies have their own implementations and licences.

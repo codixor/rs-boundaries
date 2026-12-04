@@ -63,3 +63,44 @@ The city snapshot above had SHA-256 `55cb01e34f6ec7bc2903fe87e7f881d494373fc4a99
 On Windows x64 with Rust 1.100, I wrapped the four clipped government polygons described in DATA-NOTICE.md as separate features with IDs US-IN, US-TX, US-SC and AT. The plain input was 11,140 bytes. Import at width 360 produced a 1,003-byte CBX2 file. The unmodified crates.io rs-boundaries 0.1.0 CLI opened it and returned the expected ID at all four review coordinates. This small fixture contains only one side of each border and is unsuitable as a world database.
 
 The integration tests also compare pack bytes from plain and LZ4-framed input and exercise holes, disjoint parts, grid seams, split antimeridian polygons and numeric IDs.
+
+## Fractional lookup and source comparison
+
+The earlier timings and vertex counts above describe their respective releases.
+The following comparison uses four clipped Census and BEV border pairs (see DATA-NOTICE.md).
+Shapely 2.2 supplies independent planar containment. Each distance group samples
+both sides of 100 locations per border using approximate local metre offsets.
+The table counts incorrect classifications before and after retaining fractional queries.
+
+| Custom CBX2 width | Interior / 10,000 | ~1 m / 800 | ~5 m / 800 | ~15 m / 800 |
+|---|---:|---:|---:|---:|
+| 60 | 8 → 2 | 340 → 262 | 114 → 2 | 2 → 1 |
+| 180 | 2 → 1 | 272 → 91 | 3 → 0 | 0 → 0 |
+| 360 | 3 → 0 | 96 → 1 | 0 → 0 | 0 → 0 |
+
+The source polygon path and all three recognized packs matched all 12,400 reference points.
+Across the former US rectangle edges, false changes fell from 154, 153 and 154 to zero
+per 4,800 pairs. These samples do not establish worldwide accuracy. The custom packs
+still round vertices. The recognized packs use additional government geometry only
+in the five documented corridors, with approximate straight transitions.
+
+Run `cargo test --all-features --test precision -- --nocapture` to repeat the custom comparison.
+
+## 0.3.0 reader on Linux x64
+
+The [review run](https://github.com/codixor/rs-boundaries/actions/runs/47364750176)
+measured collected IDs in nanoseconds per query. Each entry shows upstream → rs-boundaries.
+
+| Width | World | Mixed cells | Cities |
+|---|---:|---:|---:|
+| 60 | 91.75 → 76.04 | 154.33 → 119.46 | 224.33 → 160.20 |
+| 180 | 64.13 → 62.49 | 126.20 → 114.89 | 93.78 → 98.69 |
+| 360 | 97.56 → 65.86 | 126.31 → 123.83 | 71.38 → 74.72 |
+
+The new reader was faster in seven of nine comparisons. City collection was slower
+on the two finer grids. Timings vary by host. The default differed from source mode
+on 33 of 900,000 timed inputs. Source mode matched all 1,402,233 upstream probes.
+Both longitude wraps agreed on 111,893 vertex probes. The grids differed at
+12,069 of 47,726 finest-grid vertices. Across the same city snapshot as above,
+the grids agreed on all records, including 12 empty results. There were 87
+nonempty disagreements with the provider.

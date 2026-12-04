@@ -145,6 +145,51 @@ fn release_rasters() {
         assert_eq!(builder::from_bytes(&src).unwrap(), bytes);
         let db = Boundaries::from_bytes(&bytes).unwrap();
         assert!(db.has_border_refinements());
+        for lat in [41.679999, 41.680001] {
+            assert!(db.is_in(lat, -87.52035, "US-IN").unwrap());
+            assert!(!db.is_in(lat, -87.52035, "US-IL").unwrap());
+        }
+        // Census agrees across all 4,800 pairs straddling the former US cuts.
+        for [w, s, e, n] in [
+            [-87.54, 41.68, -87.5, 41.72],
+            [-94.06, 33.4, -94.02, 33.44],
+            [-80.88, 35.001, -80.82, 35.03],
+        ] {
+            for i in 0..400 {
+                let t = (f64::from(i) + 0.5) / 400.;
+                let (x, y) = (w + t * (e - w), s + t * (n - s));
+                for (x, y, dx, dy) in [
+                    (w, y, 1e-6, 0.),
+                    (e, y, 1e-6, 0.),
+                    (x, s, 0., 1e-6),
+                    (x, n, 0., 1e-6),
+                ] {
+                    assert!(
+                        db.ids(y - dy, x - dx)
+                            .unwrap()
+                            .eq(db.ids(y + dy, x + dx).unwrap()),
+                        "{grid} {x} {y}"
+                    );
+                }
+            }
+        }
+        let world = db.intersecting_ids(Bounds::new(-90., -180., 90., 180.).unwrap());
+        for (west, east) in [
+            (0., 360f64.next_down()),
+            (1e-14, 0.),
+            (180., 180f64.next_down()),
+            (720., 1080.),
+        ] {
+            let b = Bounds::new(-90., west, 90., east).unwrap();
+            assert_eq!(db.intersecting_ids(b), world);
+            assert!(db.containing_ids(b).is_empty());
+        }
+        for east in [0., 1e-14] {
+            assert_ne!(
+                db.intersecting_ids(Bounds::new(-90., 0., 90., east).unwrap()),
+                world
+            );
+        }
         let used: BTreeSet<_> = db.referenced_area_ids().collect();
         assert_eq!(used.len(), 515);
         assert_eq!(
@@ -156,6 +201,8 @@ fn release_rasters() {
         // The first point in each pair comes from the independent review.
         // The second exercises the opposite side of the same official border.
         for (lat, lon, expected) in [
+            (38.9567, -119.944, &["US-CA", "US"][..]),
+            (38.9567, -119.93, &["US-NV", "US"]),
             (41.7071, -87.5202, &["US-IN", "US"][..]),
             (41.7071, -87.53, &["US-IL", "US"]),
             (33.4216, -94.0433, &["US-TX", "US"]),
@@ -200,7 +247,8 @@ fn release_rasters() {
             .with_source_semantics();
         assert!(!original.has_border_refinements());
         if grid == "360x180" {
-            assert!(db.is_in(19.6922, 464.2, "VN").unwrap());
+            // Independent planar containment on the untruncated raster puts both wraps in Laos.
+            assert!(db.is_in(19.6922, 464.2, "LA").unwrap());
             assert!(original.is_in(19.6922, 464.2, "LA").unwrap());
             assert!(original.is_in(35.0076, -80.8502, "US-NC").unwrap());
         }
