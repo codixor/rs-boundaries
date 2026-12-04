@@ -1,32 +1,49 @@
 use crate::{Error, MAGIC, MAX_FILE, MAX_RAW, read_limit, valid_id};
+use crate::{borders, budget};
 use lz4_flex::block;
 use std::{collections::BTreeSet, fs::File, io::Read, ops::Range, path::Path};
 struct Input<'a>(&'a [u8]);
 impl<'a> Input<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let (a, b) = self.0.split_at_checked(n)?;
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
+        let (a, b) = self.0.split_at_checked(n).ok_or(Error::InvalidData)?;
         self.0 = b;
-        Some(a)
+        Ok(a)
     }
-    fn num(&mut self, limit: usize) -> Option<usize> {
+    fn num(&mut self) -> Result<usize, Error> {
         let mut x = 0u64;
         for i in 0..5 {
             let b = self.take(1)?[0];
             x |= u64::from(b & 127) << (7 * i);
             if b < 128 {
-                return (x <= limit as u64 && (i == 0 || b != 0)).then_some(x as usize);
+                if i > 0 && b == 0 {
+                    return Err(Error::InvalidData);
+                }
+                return usize::try_from(x).map_err(|_| Error::InvalidData);
             }
         }
-        None
+        Err(Error::InvalidData)
     }
-    fn coord(&mut self, t: usize) -> Option<i64> {
+    fn count(&mut self, limit: usize) -> Result<usize, Error> {
+        budget(self.num()?, limit)
+    }
+    fn coord(&mut self, t: usize) -> Result<i64, Error> {
         match t {
-            0 => Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?) as i64),
-            1 => Some(0),
-            2 => Some(65535),
-            _ => None,
+            0 => Ok(
+                u16::from_le_bytes(self.take(2)?.try_into().map_err(|_| Error::InvalidData)?)
+                    as i64,
+            ),
+            1 => Ok(0),
+            2 => Ok(65535),
+            _ => Err(Error::InvalidData),
         }
     }
+}
+const TIE: f64 = 1024.0 * f64::EPSILON;
+#[derive(Clone, Copy)]
+struct Position {
+    local: (u16, u16),
+    lat: f64,
+    lon: f64,
 }
 type Pt = (i64, i64);
 #[derive(Clone, Copy)]
@@ -79,12 +96,14 @@ enum Scan {
     Bands(u32),
 }
 struct Area {
+    border: Option<borders::Side>,
     id: u16,
     partial: bool,
     rings: Span,
 }
 /// Validated, immutable world grid. Share one instance across queries.
 pub struct Boundaries {
+    source: bool,
     w: usize,
     step: f64,
     names: Vec<String>,
@@ -104,23 +123,27 @@ impl Boundaries {
         Self::from_bytes(&read_limit(reader, MAX_FILE)?)
     }
     /// Decode a complete CBX2 pack. The input may be dropped afterwards.
+    /// The default stabilizes longitude ties and refines four local borders
+    /// in the recognized release packs. See [Self::with_source_semantics].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > MAX_FILE {
             return Err(Error::TooLarge);
         }
         let mut s = Input(bytes);
-        if s.take(4) != Some(MAGIC.as_slice()) {
+        if s.take(4).ok() != Some(MAGIC.as_slice()) {
             return Err(Error::Format);
         }
         let mut word = || {
             s.take(4)
+                .ok()
                 .and_then(|b| b.try_into().ok())
                 .map(u32::from_le_bytes)
                 .ok_or(Error::InvalidData)
         };
         let size = word()? as usize;
-        if size == 0 || size > MAX_RAW {
-            return Err(Error::TooLarge);
+        budget(size, MAX_RAW)?;
+        if size == 0 {
+            return Err(Error::InvalidData);
         }
         let crc = word()?;
         let mut raw = vec![0; size];
@@ -130,33 +153,38 @@ impl Boundaries {
         if crc32fast::hash(&raw) != crc {
             return Err(Error::Checksum);
         }
-        Self::decode(&raw).ok_or(Error::InvalidData)
+        let mut db = Self::decode(&raw)?;
+        if borders::recognized(bytes) {
+            db.attach_borders()?;
+        }
+        Ok(db)
     }
     // Only validated spans enter the immutable index. The count limits also
     // bound all u32 offsets, signed winding sums and temporary buffers.
-    fn decode(raw: &[u8]) -> Option<Self> {
+    fn decode(raw: &[u8]) -> Result<Self, Error> {
         let mut s = Input(raw);
-        let k = s.num(MAX_RAW)?;
+        let k = s.count(MAX_RAW)?;
         let mut coords = Input(s.take(k)?);
-        let w = s.num(360)?;
+        let w = s.num()?;
         if !matches!(w, 60 | 180 | 360) {
-            return None;
+            return Err(Error::InvalidData);
         }
         let count = w * w / 2;
-        let n = s.num(4096)?;
+        let n = s.count(4096)?;
         if n == 0 {
-            return None;
+            return Err(Error::InvalidData);
         }
         let mut names = Vec::with_capacity(n);
         for _ in 0..n {
-            let len = s.num(32)?;
-            let id = std::str::from_utf8(s.take(len)?).ok()?;
+            let len = s.count(32)?;
+            let id = std::str::from_utf8(s.take(len)?).map_err(|_| Error::InvalidData)?;
             if !valid_id(id) || names.last().is_some_and(|v: &String| v.as_str() >= id) {
-                return None;
+                return Err(Error::InvalidData);
             }
             names.push(id.to_owned())
         }
         let mut m = Self {
+            source: false,
             w,
             step: (360 / w) as f64,
             names,
@@ -170,39 +198,38 @@ impl Boundaries {
         let mut ring = Vec::new();
         let mut edges = Vec::new();
         while m.cells.len() < count {
-            let run = s.num(count - m.cells.len())?;
-            if run == 0 {
-                return None;
+            let run = s.num()?;
+            if run > count - m.cells.len() || run == 0 {
+                return Err(Error::InvalidData);
             }
             let start = m.areas.len() as u32;
             points.clear();
-            let num = s.num(128)?;
-            if m.areas.len() + num > 100_000 {
-                return None;
-            }
+            let num = s.count(128)?;
+            budget(m.areas.len() + num, 100_000)?;
             for _ in 0..num {
-                let code = s.num(2 * n - 1)?;
+                let code = s.num()?;
+                if code >= 2 * n {
+                    return Err(Error::InvalidData);
+                }
                 let id = (code / 2) as u16;
                 let partial = code & 1 != 0;
                 let r = m.rings.len() as u32;
                 if partial {
                     for sign in [1, -1] {
-                        let nr = s.num(255)?;
-                        if m.rings.len() + nr > 100_000 {
-                            return None;
-                        }
+                        let nr = s.count(255)?;
+                        budget(m.rings.len() + nr, 100_000)?;
                         for _ in 0..nr {
                             ring.clear();
-                            let len = s.num(65536)?;
+                            let len = s.count(65536)?;
                             if len < 3 {
-                                return None;
+                                return Err(Error::InvalidData);
                             }
                             let mut lo = (65535, 65535);
                             let mut hi = (0, 0);
                             for _ in 0..len {
-                                let tag = s.num(MAX_RAW)?;
+                                let tag = s.num()?;
                                 let p = if tag >= 9 {
-                                    *points.get(tag - 9)?
+                                    *points.get(tag - 9).ok_or(Error::InvalidData)?
                                 } else {
                                     let p = (coords.coord(tag % 3)?, coords.coord(tag / 3)?);
                                     points.push(p);
@@ -213,7 +240,7 @@ impl Boundaries {
                                 ring.push(p)
                             }
                             edges.clear();
-                            let mut prev = *ring.last()?;
+                            let mut prev = *ring.last().ok_or(Error::InvalidData)?;
                             for &p in &ring {
                                 if let Some(e) = Edge::new(prev, p) {
                                     edges.push(e)
@@ -223,9 +250,7 @@ impl Boundaries {
                             // Long rings use eight latitude bands. Short rings use one contiguous scan.
                             let scan = if edges.len() < 10 {
                                 let start = m.edges.len() as u32;
-                                if m.edges.len() + edges.len() > 1_000_000 {
-                                    return None;
-                                }
+                                budget(m.edges.len() + edges.len(), 1_000_000)?;
                                 m.edges.extend_from_slice(&edges);
                                 Scan::Direct(Span {
                                     start,
@@ -237,9 +262,7 @@ impl Boundaries {
                                     let start = m.edges.len() as u32;
                                     for &e in &edges {
                                         if e.lo >> 13 <= b && (e.hi - 1) >> 13 >= b {
-                                            if m.edges.len() >= 1_000_000 {
-                                                return None;
-                                            }
+                                            budget(m.edges.len() + 1, 1_000_000)?;
                                             m.edges.push(e);
                                         }
                                     }
@@ -260,6 +283,7 @@ impl Boundaries {
                     }
                 }
                 m.areas.push(Area {
+                    border: None,
                     id,
                     partial,
                     rings: Span {
@@ -277,13 +301,60 @@ impl Boundaries {
             )
         }
         if !coords.0.is_empty() || !s.0.is_empty() {
-            return None;
+            return Err(Error::InvalidData);
         }
         m.edges.shrink_to_fit();
         m.bands.shrink_to_fit();
         m.areas.shrink_to_fit();
         m.rings.shrink_to_fit();
-        Some(m)
+        Ok(m)
+    }
+    /// Whether this instance uses the documented local border polygons.
+    /// Only the three SHA-256 pinned release packs qualify.
+    pub fn has_border_refinements(&self) -> bool {
+        !self.source && self.areas.iter().any(|area| area.border.is_some())
+    }
+
+    /// Reproduce the original raster reader's truncation, including its wrap
+    /// sensitivity. Also bypasses the published packs' local border refinements.
+    pub fn with_source_semantics(mut self) -> Self {
+        self.source = true;
+        self
+    }
+
+    // Each window lies inside one mixed cell in every recognized pack. Both
+    // sides already occur as partial candidates, so cell-level box bounds hold.
+    fn attach_borders(&mut self) -> Result<(), Error> {
+        for (index, window) in borders::WINDOWS.iter().enumerate() {
+            let [west, south, east, north] = window.bounds;
+            let cell = |lat, lon| {
+                self.cell(lat, lon)
+                    .map(|(x, y, _)| y * self.w + x)
+                    .ok_or(Error::InvalidData)
+            };
+            let i = cell(south, west)?;
+            if cell(north, east)? != i {
+                return Err(Error::InvalidData);
+            }
+            let mut seen = [false; 2];
+            for area in &mut self.areas[self.cells[i].range()] {
+                if let Some(side) = window
+                    .ids
+                    .iter()
+                    .position(|id| *id == self.names[area.id as usize])
+                {
+                    if !area.partial || area.border.is_some() {
+                        return Err(Error::InvalidData);
+                    }
+                    area.border = Some(borders::Side::new(index, side, seen[side]));
+                    seen[side] = true;
+                }
+            }
+            if seen != [true, true] {
+                return Err(Error::InvalidData);
+            }
+        }
+        Ok(())
     }
     #[inline]
     fn cell(&self, lat: f64, lon: f64) -> Option<(usize, usize, f64)> {
@@ -304,22 +375,37 @@ impl Boundaries {
         let h = w / 2.0;
         // Keep the reference multiply/divide order near grid edges. For a positive
         // integral row, the point belongs to the preceding (northern) cell.
-        let x = ((w * (180. + lon) / 360.) as u32 as usize).min(self.w - 1);
+        // Snap only longitude ties. The tolerance covers rounding from a few
+        // turns of binary64 arithmetic, including the addition of 180 degrees.
+        let mut x = ((w * (180. + lon) / 360.) as usize).min(self.w - 1);
+        if !self.source {
+            let left = -180. + self.step * x as f64;
+            if (lon - left).abs() <= TIE {
+                lon = left
+            } else if (lon - (left + self.step)).abs() <= TIE {
+                x = (x + 1) % self.w;
+                lon = -180. + self.step * x as f64;
+            }
+        }
         let row = h * (90. - lat) / 180.;
         let whole = row as u32;
         let y = whole.saturating_sub(u32::from(row == f64::from(whole))) as usize;
         Some((x, y, lon))
     }
     #[inline]
-    fn locate(&self, lat: f64, lon: f64) -> Result<(&[Area], (f64, f64)), Error> {
+    fn locate(&self, lat: f64, lon: f64) -> Result<(&[Area], Position), Error> {
         let (x, y, lon) = self.cell(lat, lon).ok_or(Error::Coordinate)?;
         let a = &self.areas[self.cells[y * self.w + x].range()];
         Ok((
             a,
-            (
-                lon - (-180. + self.step * x as f64),
-                lat - (90. - self.step * (y + 1) as f64),
-            ),
+            Position {
+                lat,
+                lon,
+                local: self.local((
+                    lon - (-180. + self.step * x as f64),
+                    lat - (90. - self.step * (y + 1) as f64),
+                )),
+            },
         ))
     }
     // One conversion per query, shared by every fragment in the cell.
@@ -328,12 +414,19 @@ impl Boundaries {
         let w = self.w as f64;
         let h = w / 2.;
         (
-            (u * w * 65535. / 360.) as u16,
+            ((u + if self.source { 0. } else { TIE }) * w * 65535. / 360.) as u16,
             (v * h * 65535. / 180.) as u16,
         )
     }
     #[inline]
-    fn hit(&self, a: &Area, (x, y): (u16, u16)) -> bool {
+    fn hit(&self, a: &Area, p: Position) -> bool {
+        if !self.source
+            && let Some(side) = a.border
+            && let Some(hit) = side.hit(p.lat, p.lon)
+        {
+            return hit;
+        }
+        let (x, y) = p.local;
         if !a.partial {
             return true;
         }
@@ -366,7 +459,6 @@ impl Boundaries {
     #[inline]
     pub fn ids(&self, lat: f64, lon: f64) -> Result<impl Iterator<Item = &str>, Error> {
         let (areas, p) = self.locate(lat, lon)?;
-        let p = self.local(p);
         Ok(areas
             .iter()
             .filter(move |a| self.hit(a, p))
@@ -378,14 +470,14 @@ impl Boundaries {
         let (areas, p) = self.locate(lat, lon)?;
         Ok(areas
             .iter()
-            .any(|a| self.names[a.id as usize] == id && self.hit(a, self.local(p))))
+            .any(|a| self.names[a.id as usize] == id && self.hit(a, p)))
     }
     /// Match any requested ID in a single pass over the cell.
     pub fn is_in_any(&self, lat: f64, lon: f64, ids: &[&str]) -> Result<bool, Error> {
         let (areas, p) = self.locate(lat, lon)?;
-        Ok(areas.iter().any(|a| {
-            ids.contains(&self.names[a.id as usize].as_str()) && self.hit(a, self.local(p))
-        }))
+        Ok(areas
+            .iter()
+            .any(|a| ids.contains(&self.names[a.id as usize].as_str()) && self.hit(a, p)))
     }
     /// Resolve a GeoIP city centroid. The IP provider's country, accuracy and
     /// time zone remain available on the original fix. A centroid is approximate.
@@ -399,6 +491,17 @@ impl Boundaries {
     /// Sorted dictionary of all area identifiers in the source.
     pub fn area_ids(&self) -> impl ExactSizeIterator<Item = &str> {
         self.names.iter().map(String::as_str)
+    }
+    /// Sorted IDs mentioned by at least one cell. A reference alone does
+    /// not guarantee that a polygon contains a queryable point.
+    pub fn referenced_area_ids(&self) -> impl Iterator<Item = &str> {
+        let mut used = vec![false; self.names.len()];
+        for area in &self.areas {
+            used[area.id as usize] = true;
+        }
+        self.area_ids()
+            .zip(used)
+            .filter_map(|(id, used)| used.then_some(id))
     }
     /// Number of longitude columns and latitude rows.
     pub fn dimensions(&self) -> (usize, usize) {

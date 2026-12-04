@@ -12,6 +12,7 @@
 //! ```
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+mod borders;
 #[cfg(feature = "build")]
 pub mod builder;
 mod error;
@@ -30,6 +31,13 @@ fn read_limit(reader: impl Read, limit: usize) -> Result<Vec<u8>, Error> {
         return Err(Error::TooLarge);
     }
     Ok(bytes)
+}
+fn budget(value: usize, max: usize) -> Result<usize, Error> {
+    if value > max {
+        Err(Error::TooLarge)
+    } else {
+        Ok(value)
+    }
 }
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')

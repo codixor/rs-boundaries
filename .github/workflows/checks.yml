@@ -72,6 +72,11 @@ jobs:
           persist-credentials: false
       - id: build
         run: bash scripts/packs.sh
+      - name: Check published raster geometry, boxes and GeoIP
+        env:
+          BOUNDARY_SOURCES: target/sources
+          BOUNDARY_PACKS: ${{ steps.build.outputs.dir }}
+        run: cargo test --locked --all-features --test parity -- --include-ignored
       - run: BOUNDARY_SOURCES=target/sources cargo bench --locked --features build --bench lookup
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

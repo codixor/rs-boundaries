@@ -1,6 +1,6 @@
 //! Deterministic conversion from country-boundaries v2 big-endian raster files.
 //! The input must already contain clipped cells. No network or Java runtime is used.
-use crate::{Boundaries, Error, MAX_RAW, pack, read_limit, valid_id};
+use crate::{Boundaries, Error, MAX_RAW, budget, pack, read_limit, valid_id};
 use std::{
     collections::{BTreeMap, HashMap},
     io::Read,
@@ -30,7 +30,7 @@ impl<'a> Source<'a> {
         Ok(u32::from_be_bytes(self.bytes()?) as usize)
     }
     fn id(&mut self) -> Result<&'a str> {
-        let n = self.short()? as usize;
+        let n = budget(self.short()? as usize, 32)?;
         let id = std::str::from_utf8(self.take(n)?).map_err(|_| Error::InvalidData)?;
         if !valid_id(id) {
             return Err(Error::InvalidData);
@@ -39,7 +39,7 @@ impl<'a> Source<'a> {
     }
     fn ring_len(&mut self) -> Result<usize> {
         let n = self.count()?;
-        if !(3..=65536).contains(&n) {
+        if budget(n, 65536)? < 3 {
             return Err(Error::InvalidData);
         }
         Ok(n)
@@ -133,7 +133,7 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::Format);
     }
     let n = src.count()?;
-    if !(1..=4096).contains(&n) {
+    if budget(n, 4096)? == 0 {
         return Err(Error::InvalidData);
     }
     let mut dictionary = BTreeMap::new();
@@ -165,11 +165,11 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
         let mut areas = Vec::new();
         // Separate clipped fragments can legitimately share an area ID.
         for partial in [false, true] {
-            for _ in 0..src.byte()? {
+            let count = src.byte()?;
+            budget(areas.len() + count, 128)?;
+            for _ in 0..count {
                 let (index, size) = *dictionary.get(src.id()?).ok_or(Error::InvalidData)?;
-                if areas.len() >= 128 {
-                    return Err(Error::InvalidData);
-                }
+
                 let polygon = if partial { Some(src.polygon()?) } else { None };
                 areas.push((index, size, polygon))
             }

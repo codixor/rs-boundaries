@@ -35,11 +35,21 @@ fn main() -> Result<(), rs_boundaries::Error> {
 }
 ```
 
-Use `Boundaries::from_bytes(include_bytes!("boundaries.bin"))` to embed a pack in your own binary. The crate ships without a database. Opening expands one LZ4 block to a checked index. Keep the instance alive for repeated queries.
+Use `Boundaries::from_bytes(include_bytes!("boundaries.bin"))` to embed a pack in your own binary. The crate includes four small border polygons. It requires a separate world pack. Opening expands one LZ4 block to a checked index. Keep the instance alive for repeated queries.
 
 Latitude must be finite and between −90 and 90 degrees. Finite longitudes wrap. A valid point may return no IDs or multiple matches. A subdivision may come first. Matching preserves the source's clipped fragments and order. The underlying simplified boundaries target land and include selected subdivisions. Treat disputed areas, offshore positions and points close to borders with care.
 
 Box queries operate on touched grid cells. `intersecting_ids` returns candidates and can include areas outside the actual box. `containing_ids` requires full coverage of every touched cell. West-to-east boxes may cross the antimeridian. A longitude span of at least 360° covers every column.
+
+## Border accuracy and compatibility
+
+The three grids simplify borders independently. For official dates or jurisdiction, ask for confirmation near borders, when IDs disagree or when there is no match. A larger grid can still give the wrong state.
+
+By default, longitude ties within about 2.27 × 10⁻¹³ degrees of a grid or local integer boundary go east. This handles ordinary decimal wraps such as 104.2° and 464.2°. Very large inputs can lose precision before lookup. Latitude and the original pack bytes are unchanged.
+
+For the three exact release files above, the reader uses [four finer border polygons](DATA-NOTICE.md) around Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for the original raster answers, including the original longitude truncation. New methods described here require this revision of the reader.
+
+On the sampled rs-geoip 0.5.0 city database all three grids now agree on 562,567 records. The default grid still disagrees with 87 nonempty provider results and returns 12 empty results. The grids still differ at 10,431 of 47,726 deliberately border-heavy vertex probes. These counts measure agreement, not geographic accuracy. See the [comparison procedure](docs/BENCH.md).
 
 ## CLI and Rust builder
 
@@ -50,7 +60,9 @@ boundaries lookup boundaries.bin 25.2048 55.2708
 boundaries build boundaries360x180.ser custom.bin
 ```
 
-The optional `build` feature provides `builder::from_reader` and `builder::from_bytes`. The converter consumes the [country-boundaries v2 raster format](https://github.com/westnordost/country-boundaries-rust/tree/4bcb9e7509c7011fc8aebc27554cf66db1e8e34c/data). It runs entirely in Rust and checks the resulting pack with the runtime reader. It requires already clipped raster geometry. The CLI refuses to overwrite an existing output. See the [format and limits](https://github.com/codixor/rs-boundaries/blob/main/docs/FORMAT.md).
+The optional `build` feature provides `builder::from_reader` and `builder::from_bytes`. The converter consumes the [country-boundaries v2 raster format](https://github.com/westnordost/country-boundaries-rust/tree/4bcb9e7509c7011fc8aebc27554cf66db1e8e34c/data). It runs entirely in Rust and checks the resulting pack with the runtime reader. It requires already clipped raster geometry. The CLI writes and syncs a temporary file beside the destination before publishing without overwrite. A hard interruption can leave a temporary file. This does not guarantee directory durability after power loss.
+
+`area_ids()` lists all dictionary entries. `referenced_area_ids()` lists only IDs mentioned by cells, an upper bound on reachable IDs. Both CLI build and info report unused entries. All three release rasters declare 516 IDs and reference 515. RU-CHU has no candidate geometry in these sources. See the [format and limits](https://github.com/codixor/rs-boundaries/blob/main/docs/FORMAT.md).
 
 ## Optional rs-geoip integration
 

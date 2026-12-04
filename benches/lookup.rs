@@ -83,6 +83,7 @@ fn bench(m: &Map, r: &Ref, pts: &[Point], label: &str) {
     );
 }
 fn main() {
+    let mut grids = Vec::new();
     for (width, src) in [
         (60, BOUNDARIES_ODBL_60X30),
         (180, BOUNDARIES_ODBL_180X90),
@@ -95,6 +96,7 @@ fn main() {
         let src = external.as_deref().unwrap_or(src);
         let bytes = builder::from_bytes(src).unwrap();
         let m = Map::from_bytes(&bytes).unwrap();
+        let source = Map::from_bytes(&bytes).unwrap().with_source_semantics();
         let r = Ref::from_reader(src).unwrap();
         println!("{grid} source={} packed={}", src.len(), bytes.len());
         let mut open = [vec![], vec![]];
@@ -144,21 +146,35 @@ fn main() {
             })
             .collect();
         let mut extra = 0;
-        for (a, b) in vertices(src) {
+        let probes = vertices(src);
+        let mut changed = 0;
+        for &(a, b) in &probes {
+            let ids = || m.ids(a, b).unwrap();
+            for wrapped in [b - 360., b + 360.] {
+                assert!(
+                    ids().eq(m.ids(a, wrapped).unwrap()),
+                    "wrap at {a} {b} -> {wrapped}"
+                );
+            }
+            changed += usize::from(!ids().eq(source.ids(a, b).unwrap()));
             for delta in [-1.1, 0., 1.1] {
                 let d = delta * 360. / width as f64 / 65535.;
-                verify(&m, &r, ((a + d).clamp(-90., 90.), b + d));
+                verify(&source, &r, ((a + d).clamp(-90., 90.), b + d));
                 extra += 1;
             }
         }
+        println!(
+            "default vertex checks: {} stable across both wraps, {changed} differ from source",
+            probes.len()
+        );
         for y in 0..=width / 2 {
             for x in 0..=width {
                 let d = 360. / width as f64;
                 let p = (90. - y as f64 * d, x as f64 * d - 180.);
-                verify(&m, &r, p);
+                verify(&source, &r, p);
                 extra += 1;
                 if x < width && y < width / 2 {
-                    verify(&m, &r, (p.0 - d / 2., p.1 + d / 2.));
+                    verify(&source, &r, (p.0 - d / 2., p.1 + d / 2.));
                     extra += 1
                 }
             }
@@ -175,19 +191,43 @@ fn main() {
         .into_iter()
         .chain(cities)
         {
-            verify(&m, &r, p);
+            verify(&source, &r, p);
             extra += 1
         }
+        let mut adjusted = 0;
         for p in world.iter().chain(&mixed).chain(&urban) {
-            verify(&m, &r, *p)
+            verify(&source, &r, *p);
+            let ids = m.ids(p.0, p.1).unwrap().collect::<Vec<_>>();
+            let original = source.ids(p.0, p.1).unwrap().collect::<Vec<_>>();
+            adjusted += usize::from(ids != original);
+            for &id in original.iter().chain(&ids) {
+                assert_eq!(m.is_in(p.0, p.1, id).unwrap(), ids.contains(&id));
+            }
         }
+        println!("default differs from source on {adjusted}/300000 timed inputs");
         println!(
-            "matched {} point queries and membership probes",
+            "source mode matched {} point queries and membership probes",
             extra + 300000
         );
         bench(&m, &r, &world, "world");
         bench(&m, &r, &mixed, "mixed");
         bench(&m, &r, &urban, "city");
+        if width == 360 {
+            let mut differences = 0;
+            for &(a, b) in &probes {
+                if grids
+                    .iter()
+                    .any(|other: &Map| !other.ids(a, b).unwrap().eq(m.ids(a, b).unwrap()))
+                {
+                    differences += 1;
+                }
+            }
+            println!(
+                "cross-grid differences at default vertices: {differences}/{}",
+                probes.len()
+            );
+        }
+        grids.push(m);
     }
 }
 // Independent traversal of the three trusted, pinned benchmark fixtures only.
