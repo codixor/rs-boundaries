@@ -5,7 +5,17 @@ use sha2::{Digest, Sha256};
 
 pub(crate) fn recognized(bytes: &[u8]) -> bool {
     let digest: [u8; 32] = Sha256::digest(bytes).into();
-    data::PACKS.contains(&digest)
+    if data::PACKS.contains(&digest) {
+        return true;
+    }
+    let hex = digest.iter().fold(String::with_capacity(64), |mut s, b| {
+        use std::fmt::Write;
+        write!(s, "{b:02x}").unwrap();
+        s
+    });
+    include_str!("../../scripts/packs.sha256")
+        .lines()
+        .any(|row| row.split_whitespace().next() == Some(hex.as_str()))
 }
 
 pub(crate) struct Window {

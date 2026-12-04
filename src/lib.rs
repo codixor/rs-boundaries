@@ -15,10 +15,14 @@
 mod borders;
 #[cfg(feature = "build")]
 pub mod builder;
+mod confidence;
+#[cfg(feature = "geoip")]
+pub use confidence::GeoIpEvidence;
 mod error;
 #[cfg(feature = "geojson")]
 pub mod geojson;
 mod index;
+pub use confidence::{CountryEvidence, CountryPolicy, CountryStatus};
 pub use error::Error;
 pub use index::{Boundaries, Bounds};
 

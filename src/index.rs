@@ -128,6 +128,7 @@ pub struct Boundaries {
     w: usize,
     step: f64,
     names: Vec<String>,
+    referenced: Vec<bool>,
     cells: Vec<Span>,
     areas: Vec<Area>,
     rings: Vec<Ring>,
@@ -208,6 +209,7 @@ impl Boundaries {
             source: false,
             w,
             step: (360 / w) as f64,
+            referenced: vec![false; names.len()],
             names,
             cells: Vec::with_capacity(count),
             areas: Vec::new(),
@@ -323,6 +325,9 @@ impl Boundaries {
         }
         if !coords.0.is_empty() || !s.0.is_empty() {
             return Err(Error::InvalidData);
+        }
+        for a in &m.areas {
+            m.referenced[a.id as usize] = true;
         }
         m.edges.shrink_to_fit();
         m.bands.shrink_to_fit();
@@ -517,13 +522,15 @@ impl Boundaries {
     /// Sorted IDs mentioned by at least one cell. A reference alone does
     /// not guarantee that a polygon contains a queryable point.
     pub fn referenced_area_ids(&self) -> impl Iterator<Item = &str> {
-        let mut used = vec![false; self.names.len()];
-        for area in &self.areas {
-            used[area.id as usize] = true;
-        }
         self.area_ids()
-            .zip(used)
+            .zip(self.referenced.iter().copied())
             .filter_map(|(id, used)| used.then_some(id))
+    }
+
+    pub(crate) fn references(&self, id: &str) -> bool {
+        self.names
+            .binary_search_by(|s| s.as_str().cmp(id))
+            .is_ok_and(|i| self.referenced[i])
     }
     /// Number of longitude columns and latitude rows.
     pub fn dimensions(&self) -> (usize, usize) {

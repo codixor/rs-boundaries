@@ -84,6 +84,9 @@ jobs:
           BOUNDARY_SOURCES: target/sources
           BOUNDARY_PACKS: ${{ steps.build.outputs.dir }}
         run: |
+          curl -fsSL --retry 3 https://github.com/codixor/rs-geoip/releases/download/v0.5.0/ip-city-packed-paged.bin.zst | zstd -d >target/city.bin
+          echo '55cb01e34f6ec7bc2903fe87e7f881d494373fc4a99604650d1805f20b2ef290  target/city.bin' | sha256sum -c -
+          PIN_DECEMBER_CORPUS=1 GEOIP_CITY_PACK=target/city.bin cargo test --locked --all-features --test city_corpus -- --ignored --nocapture
           cargo test --locked --all-features --test parity -- --include-ignored
           cargo test --locked --lib continuous_joins -- --ignored
           cargo test --locked --all-features --test precision -- --ignored

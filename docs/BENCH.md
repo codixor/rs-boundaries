@@ -1,10 +1,31 @@
 # Lookup benchmarks
 
-Run `bash scripts/packs.sh`, then `BOUNDARY_SOURCES=target/sources cargo bench --locked --features build --bench lookup`. Default fixtures without the environment variable come from the older upstream 1.2.0 crate. The release uses the SHA-256 pinned GitHub data. Each comparison builds both readers from identical source bytes.
+Run `bash scripts/packs.sh`, then `BOUNDARY_SOURCES=target/sources cargo bench --locked --features build --bench lookup`. Default fixtures without the environment variable come from the older upstream 1.2.0 crate. The release uses the SHA-256 pinned GitHub data. Both start from identical source bytes. The world builder adds reviewed cell geometry.
 
 The harness uses source compatibility mode to check ordered IDs and membership on grid corners, centers, vertices, nearby offsets, wrapped longitudes, city samples and random points. It then rotates five operations over 100,000 pre-generated coordinates per workload. Each figure is the median of nine timed passes after warmup, in nanoseconds per lookup. Both Vec paths collect results. The borrowed path consumes IDs without allocating a Vec. Membership tests target AE and are mostly misses. The opening measurement is the median of 15 parses from memory and excludes disk I/O.
 
 World samples use independent uniform latitude and longitude. Mixed samples are restricted to cells with partial polygons, including coasts. City samples jitter ten locations. Results vary by machine and workload. Cross-compilation does not measure mobile performance.
+
+## Reviewed world packs
+
+[Linux x64 run on Rust 1.100](https://github.com/codixor/rs-boundaries/actions/runs/47376942550) used 100,000 points per workload. Times are median ns/query for the borrowed ID iterator. The original raster remains the parity reference. The enhanced packs intentionally differ in their geography.
+
+| Grid | Legacy bytes | Reviewed bytes | World | Mixed cells | Cities |
+|---|---:|---:|---:|---:|---:|
+| 60×30 | 151,340 | 241,516 | 81.02 | 120.36 | 158.90 |
+| 180×90 | 198,499 | 295,537 | 57.39 | 109.96 | 91.79 |
+| 360×180 | 260,410 | 366,397 | 54.24 | 119.24 | 67.89 |
+
+On the full grid, collecting city IDs took 80.70 ns versus upstream 82.82 ns. Testing AE membership on the same city workload took 33.31 ns versus 23.75 ns upstream. Timings vary by host and operation.
+
+The pinned rs-geoip 0.5.0 snapshot contains 562,567 referenced cities, including 142,719 represented by IPv6. Agreement counts a provider code present anywhere in the complete ID list. All three grids agree at every sampled city. Provider agreement rose from 562,468 to 562,479. Exactly 11 ID lists changed, all to agreement. The 99 historical cases are checked individually on each grid. CI also compares all city results against the legacy full grid and runs the existing 12,400 independent polygon probes per grid.
+
+* Eight empty results gained land coverage, six in Antarctica and two in Clyde River. Three Antarctic labels outside the chosen land mask and the offshore Polish point remain empty.
+* Two Matsu records and Cornwall now agree. At latitude 43.0902 the commission line crosses longitude −79.067648. The Niagara Falls point at −79.0676 is only metres away. The provider reports CA and all grids return US. Treat its precise side as uncertain.
+* Of 84 remaining disagreements, 46 need policy review. The other 38 include Niagara, 12 suspect locality/coordinate combinations and 25 unresolved local border cases. In the prior independent comparison, secondary evidence for those 25 favoured the provider in six, the boundary answer in twelve and was split in seven. No coordinates were moved on that basis.
+* A matching country does not validate the city, IP location or clock. Forty-two of the original 99 clocks came from the coordinates themselves. Keep station and ocean clocks under review.
+
+For the full replay use the environment variables and pinned SHA-256 in the packs job in .github/workflows/checks.yml. The older sections below describe earlier packs.
 
 ## Accuracy checks
 
