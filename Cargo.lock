@@ -651,7 +651,7 @@ checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
 
 [[package]]
 name = "rs-boundaries"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "country-boundaries",
  "crc32fast",
@@ -671,9 +671,9 @@ checksum = "21b298a077223c19e5e24bb8389966c8a8a593415e3cc73fbcd9756ac745637a"
 
 [[package]]
 name = "rs-geoip"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9cdce7cd523e0206fb3da888468975ed48d3d605cb8f422558c0a0d1eb0e646"
+checksum = "07254bc7de40941457d715bb47cb1478e34f10c8a37b49b9ff580c7beeb72f08"
 dependencies = [
  "bytemuck",
  "flate2",

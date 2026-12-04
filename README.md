@@ -8,18 +8,18 @@ Rust 1.100 · First-party unsafe code forbidden · MIT or Apache-2.0 code · ODb
 
 ```toml
 [dependencies]
-rs-boundaries = "0.3"
+rs-boundaries = "0.4.0"
 ```
 
 Download one [release pack](https://github.com/codixor/rs-boundaries/releases/latest) and verify its SHA-256 against the release checksums. Each file is self-contained. The library makes no network requests.
 
-The downloads below are the published 0.3.0 baseline. For the reviewed world packs, build this branch with `bash scripts/packs.sh`.
+These are the reviewed 0.4.0 packs. Upgrade the reader and download one new file to use the revised geography. To reproduce the files, run `bash scripts/packs.sh`.
 
 | File | Grid | Bytes | Suggested use |
 |---|---:|---:|---|
-| [boundaries.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.3.0/boundaries.bin) | 360×180 | 260,410 | Repeated city and GPS lookups |
-| [boundaries-medium.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.3.0/boundaries-medium.bin) | 180×90 | 198,499 | Smaller in-memory index |
-| [boundaries-small.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.3.0/boundaries-small.bin) | 60×30 | 151,340 | Smallest download |
+| [boundaries.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.4.0/boundaries.bin) | 360×180 | 366,397 | Repeated city and GPS lookups |
+| [boundaries-medium.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.4.0/boundaries-medium.bin) | 180×90 | 295,537 | Smaller in-memory index |
+| [boundaries-small.bin](https://github.com/codixor/rs-boundaries/releases/download/v0.4.0/boundaries-small.bin) | 60×30 | 241,516 | Smallest download |
 
 ```rust
 use rs_boundaries::{Boundaries, Bounds};
@@ -49,9 +49,9 @@ The three grids simplify borders independently. For official dates or jurisdicti
 
 By default, longitude ties within about 2.27 × 10⁻¹³ degrees of a grid or local integer boundary go east. This handles ordinary decimal wraps such as 104.2° and 464.2°. Very large inputs can lose precision before lookup. The reader keeps fractional coordinates through polygon tests. Original pack bytes are unchanged.
 
-For the three exact release files above, the reader uses [five continuous border segments](https://github.com/codixor/rs-boundaries/blob/v0.3.0/DATA-NOTICE.md) around South Lake Tahoe, Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for the original raster answers, including the original longitude truncation.
+For the three exact release files above, the reader uses [five continuous border segments](https://github.com/codixor/rs-boundaries/blob/v0.4.0/DATA-NOTICE.md) around South Lake Tahoe, Hammond, Texarkana, Old Point and the Austrian–German border near Mühlgraben. The file SHA-256 selects these refinements. A custom or recompressed file with a different digest uses only its raster. Check `db.has_border_refinements()` or `boundaries info`. Use `db.with_source_semantics()` for legacy query rules on the opened raster, including longitude truncation.
 
-On the December rs-geoip snapshot, all three reviewed grids agree on every one of 562,567 city records. Four points have no match and 84 have different provider labels, including 46 flagged for policy review. Eleven previously unmatched or conflicting points now agree. This measures provider consistency. See [measurements and limitations](docs/BENCH.md).
+On the December rs-geoip snapshot, all three reviewed grids agree on every one of 562,567 city records. Four points have no match and 84 have different provider labels, including 46 flagged for policy review. Eleven previously unmatched or conflicting points now agree. This measures provider consistency. See [measurements and limitations](https://github.com/codixor/rs-boundaries/blob/v0.4.0/docs/BENCH.md).
 
 ## CLI and Rust builder
 
@@ -92,13 +92,13 @@ assert!(db.is_in(0.5, 0.5, "AA")?);
 
 Use `geojson::from_document` for an already parsed document. Import validates polygon topology, clips each part to cells, rounds to local 16-bit coordinates and checks the quantized polygons again. Smaller planar areas sort first. A fine grid reduces rounding error. Thin fragments or holes may collapse and cause an import error. Borders remain approximate, especially on cell edges. Keep the original GeoJSON when attributes or exact coordinates matter.
 
-For sensitive border decisions, use `geojson::SourcePolygons::from_reader(reader, property, policy)` on the original plain or LZ4 document. Its `ids(latitude, longitude)` scans feature bounds and tests the original binary64 rings. Both neighbours can match on a shared edge. Use `near_edge(latitude, longitude, tolerance_degrees)` to flag points near a ring for review. This costs more memory and query time. The tolerance is planar and cannot account for survey errors. See the [per-grid comparison](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/BENCH.md).
+For sensitive border decisions, use `geojson::SourcePolygons::from_reader(reader, property, policy)` on the original plain or LZ4 document. Its `ids(latitude, longitude)` scans feature bounds and tests the original binary64 rings. Both neighbours can match on a shared edge. Use `near_edge(latitude, longitude, tolerance_degrees)` to flag points near a ring for review. This costs more memory and query time. The tolerance is planar and cannot account for survey errors. See the [per-grid comparison](https://github.com/codixor/rs-boundaries/blob/v0.4.0/docs/BENCH.md).
 
-Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](https://github.com/codixor/rs-boundaries/blob/v0.3.0/docs/FORMAT.md) also apply. Simplify or split large sources before import.
+Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](https://github.com/codixor/rs-boundaries/blob/v0.4.0/docs/FORMAT.md) also apply. Simplify or split large sources before import.
 
 ## Reviewed world packs and country selection
 
-The Rust `build-world` command accepts the three pinned upstream rasters. It applies the reviewed changes described in [DATA-NOTICE.md](DATA-NOTICE.md). Small, medium and full files are 241,516, 295,537 and 366,397 bytes. The ordinary `build` command still converts arbitrary supported rasters. Both generations of release hashes activate the five existing local refinements. `with_source_semantics()` changes query behavior on the opened raster. Open a legacy file to recover legacy geometry.
+The Rust `build-world` command accepts the three pinned upstream rasters. It applies the reviewed changes described in [DATA-NOTICE.md](https://github.com/codixor/rs-boundaries/blob/v0.4.0/DATA-NOTICE.md). Small, medium and full files are 241,516, 295,537 and 366,397 bytes. The ordinary `build` command still converts arbitrary supported rasters. Both generations of release hashes activate the five existing local refinements. `with_source_semantics()` changes query behavior on the opened raster. Open a legacy file to recover legacy geometry.
 
 ```rust
 use rs_boundaries::{Boundaries, CountryPolicy};
@@ -117,7 +117,7 @@ With `geoip`, `assess_record` keeps the original approximate fix and clock along
 
 ## Optional rs-geoip integration
 
-Enable `geoip` to call `db.ids_for_fix(&fix)` on an `rs_geoip::GeoFix` from the 0.5 city API. This adds no dependencies to default builds. The example takes the boundary pack and the separate [GeoIP city pack](https://github.com/codixor/rs-geoip/releases/tag/v0.5.0).
+Enable `geoip` to call `db.ids_for_fix(&fix)` on an `rs_geoip::GeoFix` from the [0.6 city API](https://docs.rs/rs-geoip/0.6.0/rs_geoip/). This adds no dependencies to default builds. The example takes the boundary pack and the separate [GeoIP city pack](https://github.com/codixor/rs-geoip/releases/tag/v0.6.0).
 
 ```sh
 cargo run --example geoip --features geoip -- boundaries.bin ip-city-packed-paged.bin 1.178.20.0
@@ -139,4 +139,4 @@ The script fetches the pinned source files and verifies input and output hashes.
 
 ## Attribution
 
-Release databases contain © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Retain attribution when using or distributing the data. See [DATA-NOTICE.md](https://github.com/codixor/rs-boundaries/blob/v0.3.0/DATA-NOTICE.md). The Rust crate code is dual licensed under MIT or Apache-2.0. The unsafe prohibition covers this project's code. Dependencies have their own implementations and licences.
+Release databases contain © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Retain attribution when using or distributing the data. See [DATA-NOTICE.md](https://github.com/codixor/rs-boundaries/blob/v0.4.0/DATA-NOTICE.md). The Rust crate code is dual licensed under MIT or Apache-2.0. The unsafe prohibition covers this project's code. Dependencies have their own implementations and licences.
