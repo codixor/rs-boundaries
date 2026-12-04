@@ -54,4 +54,10 @@ fn compare_city_corpus() {
     assert!(v6 > 0 && v6 < samples.len());
     // New GeoIP snapshots may introduce border cases. Inspect before accepting.
     assert_eq!(different, 0);
+    if std::env::var_os("PIN_DECEMBER_CORPUS").is_some() {
+        assert_eq!(
+            (samples.len(), v6, empty, conflicts),
+            (562_567, 142_719, 4, 84)
+        );
+    }
 }

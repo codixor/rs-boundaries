@@ -37,7 +37,7 @@ fn publish(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     const USAGE: &str = concat!(
-        "usage: boundaries lookup PACK LAT LON | info PACK | build INPUT.ser NEW.bin (build feature)",
+        "usage: boundaries lookup PACK LAT LON | info PACK | build INPUT.ser NEW.bin | build-world PINNED.ser NEW.bin (build feature)",
         " | import-geojson INPUT NEW.bin WIDTH [ID_PROPERTY] [--cartesian] (geojson feature)"
     );
     match args.as_slice() {
@@ -50,6 +50,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         [cmd, path] if cmd == "info" => coverage(&Boundaries::open(path)?),
+        #[cfg(feature = "build")]
+        [cmd, input, output] if cmd == "build-world" => {
+            let pack = rs_boundaries::builder::world_from_reader(std::fs::File::open(input)?)?;
+            save(output.as_ref(), &pack)?;
+        }
         #[cfg(feature = "build")]
         [cmd, input, output] if cmd == "build" => {
             let pack = rs_boundaries::builder::from_reader(std::fs::File::open(input)?)?;

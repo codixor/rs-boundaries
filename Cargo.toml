@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/codixor/rs-boundaries"
 keywords = ["geocoding", "country", "boundaries", "offline", "geoip"]
 categories = ["science::geo", "data-structures"]
-include = ["src/**", "examples/**", "tests/**", "benches/**", "Cargo.*", "README.md", "LICENSE-*", "DATA-NOTICE.md", "docs/FORMAT.md"]
+include = ["src/**", "scripts/packs.sha256", "examples/**", "tests/**", "benches/**", "Cargo.*", "README.md", "LICENSE-*", "DATA-NOTICE.md", "docs/FORMAT.md"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -65,3 +65,7 @@ panic = "abort"
 inherits = "release"
 debug = "line-tables-only"
 strip = "none"
+
+[[example]]
+name = "city_evidence"
+required-features = ["geoip"]

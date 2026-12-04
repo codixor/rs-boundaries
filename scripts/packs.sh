@@ -13,7 +13,7 @@ done
 cargo build --locked --release --features build --bin boundaries
 out=$(mktemp -d target/packs.XXXXXXXX)
 for pair in 60x30:boundaries-small 180x90:boundaries-medium 360x180:boundaries; do
-  target/release/boundaries build "target/sources/boundaries${pair%:*}.ser" "$out/${pair#*:}.bin"
+  target/release/boundaries build-world "target/sources/boundaries${pair%:*}.ser" "$out/${pair#*:}.bin"
 done
 cp DATA-NOTICE.md "$out/"
 (cd "$out" && sha256sum -c ../../scripts/packs.sha256 && sha256sum *.bin DATA-NOTICE.md > SHA256SUMS)

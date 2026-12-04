@@ -94,9 +94,14 @@ fn main() {
             std::fs::read(std::path::Path::new(&dir).join(format!("boundaries{grid}.ser"))).unwrap()
         });
         let src = external.as_deref().unwrap_or(src);
-        let bytes = builder::from_bytes(src).unwrap();
+        let legacy = builder::from_bytes(src).unwrap();
+        let bytes = if external.is_some() {
+            builder::world_from_reader(src).unwrap()
+        } else {
+            legacy.clone()
+        };
         let m = Map::from_bytes(&bytes).unwrap();
-        let source = Map::from_bytes(&bytes).unwrap().with_source_semantics();
+        let source = Map::from_bytes(&legacy).unwrap().with_source_semantics();
         let r = Ref::from_reader(src).unwrap();
         println!("{grid} source={} packed={}", src.len(), bytes.len());
         let mut open = [vec![], vec![]];

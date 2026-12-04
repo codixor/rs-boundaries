@@ -207,3 +207,13 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Vec<u8>> {
     Boundaries::from_bytes(&result)?;
     Ok(result)
 }
+
+#[path = "world/mod.rs"]
+mod world;
+
+/// Build a world pack from one of the three pinned upstream rasters.
+/// Includes reviewed corrections and Antarctic land. Rejects other snapshots.
+/// Use [from_reader] for a literal conversion of arbitrary v2 rasters.
+pub fn world_from_reader(reader: impl Read) -> Result<Vec<u8>> {
+    world::build(&read_limit(reader, MAX_SOURCE)?)
+}

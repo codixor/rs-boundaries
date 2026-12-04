@@ -1,5 +1,7 @@
 #![cfg(feature = "build")]
 #![forbid(unsafe_code)]
+#[path = "support/cases.rs"]
+mod cases;
 use country_boundaries::{
     BOUNDARIES_ODBL_60X30, BOUNDARIES_ODBL_180X90, BOUNDARIES_ODBL_360X180, BoundingBox,
     CountryBoundaries, LatLon,
@@ -142,7 +144,9 @@ fn release_rasters() {
     ] {
         let src = fs::read(sources.join(format!("boundaries{grid}.ser"))).unwrap();
         let bytes = fs::read(packs.join(format!("{name}.bin"))).unwrap();
-        assert_eq!(builder::from_bytes(&src).unwrap(), bytes);
+        let legacy = builder::from_bytes(&src).unwrap();
+        assert_eq!(builder::world_from_reader(&src[..]).unwrap(), bytes);
+        assert!(builder::world_from_reader(&src[..src.len() - 1]).is_err());
         let db = Boundaries::from_bytes(&bytes).unwrap();
         assert!(db.has_border_refinements());
         for lat in [41.679999, 41.680001] {
@@ -191,7 +195,7 @@ fn release_rasters() {
             );
         }
         let used: BTreeSet<_> = db.referenced_area_ids().collect();
-        assert_eq!(used.len(), 515);
+        assert_eq!(used.len(), 516);
         assert_eq!(
             db.area_ids()
                 .filter(|id| !used.contains(id))
@@ -242,7 +246,10 @@ fn release_rasters() {
         }
         #[cfg(feature = "geoip")]
         release_geoip(&db);
-        let original = Boundaries::from_bytes(&bytes)
+        let old = Boundaries::from_bytes(&legacy).unwrap();
+        assert!(old.has_border_refinements());
+        review_snapshot(&old, &db);
+        let original = Boundaries::from_bytes(&legacy)
             .unwrap()
             .with_source_semantics();
         assert!(!original.has_border_refinements());
@@ -276,7 +283,14 @@ fn release_geoip(db: &Boundaries) {
             "America/Chicago",
             &["US-IN", "US"][..],
         ),
-        ("McMurdo", "AQ", -82.8628, 135., "Antarctica/McMurdo", &[]),
+        (
+            "McMurdo",
+            "AQ",
+            -82.8628,
+            135.,
+            "Antarctica/McMurdo",
+            &["AQ"],
+        ),
         (
             "Hong Kong",
             "HK",
@@ -340,4 +354,53 @@ fn release_geoip(db: &Boundaries) {
         assert_eq!(record.fix.country_code.as_deref(), Some(country));
         assert_eq!(record.time_zone.as_deref(), Some(zone));
     }
+}
+
+fn review_snapshot(old: &Boundaries, db: &Boundaries) {
+    use rs_boundaries::{CountryPolicy as P, CountryStatus as S};
+    let mut counts = [0; 4];
+    for line in cases::CASES.lines() {
+        let fields: Vec<_> = line.split('|').collect();
+        let [id, y, x, cc, before, after, status, _, _, _] = fields[..] else {
+            panic!("bad fixture")
+        };
+        let (y, x) = (y.parse().unwrap(), x.parse().unwrap());
+        let a = old.assess(y, x, Some(cc)).unwrap();
+        assert_eq!(a.ids.join(","), before, "old city {id}");
+        let b = db.assess(y, x, Some(cc)).unwrap();
+        assert_eq!(b.ids.join(","), after, "new city {id}");
+        assert_eq!(b.status.as_str(), status, "city {id}");
+        assert_eq!(b.select(P::Provider), Some(cc));
+        assert_eq!(
+            b.select(P::RequireAgreement),
+            (status == "agreement").then_some(cc)
+        );
+        counts[match b.status {
+            S::Agreement => 0,
+            S::PolicyReview => 1,
+            S::Conflict => 2,
+            S::NoLandMatch => 3,
+            _ => panic!("{id}"),
+        }] += 1;
+    }
+    assert_eq!(counts, [11, 46, 38, 4]);
+    assert_eq!(
+        old.assess(-80.4174, 77.1166, Some("AQ")).unwrap().status,
+        S::OutsideCoverage
+    );
+    assert_eq!(
+        db.assess(-65., -120., Some("AQ")).unwrap().status,
+        S::NoLandMatch
+    );
+    assert_eq!(db.assess(0., 0., None).unwrap().status, S::NoProvider);
+    for (y, x, expected) in [
+        (43.0902, -79.075, "CA"),
+        (43.0902, -79.060, "US"),
+        (45.0029, -74.66, "CA"),
+        (44.99, -74.648, "US"),
+        (26.16, 119.95, "TW"),
+    ] {
+        assert!(db.is_in(y, x, expected).unwrap(), "{y} {x} {expected}");
+    }
+    assert!(!db.is_in(26.16, 120.04, "TW").unwrap());
 }
