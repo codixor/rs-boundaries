@@ -15,3 +15,8 @@ At open, long rings use latitude bands. Nonzero winding contributes +1 per outer
 ## Limits
 
 The builder reads up to 16 MiB of big-endian v2 raster data. Supported widths are 60, 180 and 360. Input IDs must be declared with finite nonnegative areas. The reader limits the decoded payload to 2 MiB and file size to 2 MiB plus 10 percent. It accepts up to 4,096 IDs of 1–32 bytes, 128 candidates per cell, 255 rings per group and 3–65,536 vertices per ring. The expanded index caps stored candidates and rings at 100,000 each and band edge entries at 1,000,000. These limits bound work and memory. Validation checks structure and references. It does not certify geographic accuracy, polygon topology or the publisher.
+
+
+Counts over the documented capacity return `Error::TooLarge`. Broken references, noncanonical varints, impossible runs, missing bytes and invalid shapes return `Error::InvalidData`. Format, LZ4, checksum and I/O failures have separate variants.
+
+The reader's default longitude tie window is 2⁻⁴² degrees. It assigns grid seams to the eastern cell, including wrapping +180° to −180°, and applies the same tolerance before local longitude truncation. Latitude retains the source convention. For the [three recognized files](../DATA-NOTICE.md) four small windows use finer geometry. Each window lies in a mixed cell with both candidates already present. The refinement changes point membership only, preserving conservative box semantics. Repeated fragments contribute the replacement at most once. The source compatibility mode disables both adjustments.
