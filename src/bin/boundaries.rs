@@ -36,24 +36,47 @@ fn publish(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    const USAGE: &str = concat!(
+        "usage: boundaries lookup PACK LAT LON | info PACK | build INPUT.ser NEW.bin (build feature)",
+        " | import-geojson INPUT NEW.bin WIDTH [ID_PROPERTY] (geojson feature)"
+    );
     match args.as_slice() {
-        [cmd,path,lat,lon] if cmd=="lookup" => {
-            let db=Boundaries::open(path)?;
-            let lat=lat.to_str().ok_or("invalid latitude")?.parse()?;
-            let lon=lon.to_str().ok_or("invalid longitude")?.parse()?;
-            for id in db.ids(lat,lon)? {println!("{id}")}
+        [cmd, path, lat, lon] if cmd == "lookup" => {
+            let db = Boundaries::open(path)?;
+            let lat = lat.to_str().ok_or("invalid latitude")?.parse()?;
+            let lon = lon.to_str().ok_or("invalid longitude")?.parse()?;
+            for id in db.ids(lat, lon)? {
+                println!("{id}")
+            }
         }
-        [cmd,path] if cmd=="info" => coverage(&Boundaries::open(path)?),
-        #[cfg(feature="build")]
-        [cmd,input,output] if cmd=="build" => {
-            use std::{fs::File,io::Write};
-            let pack=rs_boundaries::builder::from_reader(File::open(input)?)?;
-            coverage(&Boundaries::from_bytes(&pack)?);
-            publish(output.as_ref(),|f|f.write_all(&pack),File::sync_all)?;
-            println!("Wrote {} bytes",pack.len());
+        [cmd, path] if cmd == "info" => coverage(&Boundaries::open(path)?),
+        #[cfg(feature = "build")]
+        [cmd, input, output] if cmd == "build" => {
+            let pack = rs_boundaries::builder::from_reader(std::fs::File::open(input)?)?;
+            save(output.as_ref(), &pack)?;
         }
-        _=>return Err("usage: boundaries lookup PACK LAT LON | info PACK | build INPUT.ser NEW.bin (requires build feature)".into())
+        #[cfg(feature = "geojson")]
+        [cmd, input, output, width, rest @ ..] if cmd == "import-geojson" && rest.len() <= 1 => {
+            let width = width.to_str().ok_or("invalid grid width")?.parse()?;
+            let property = rest
+                .first()
+                .map(|p| p.to_str().ok_or("invalid property name"))
+                .transpose()?;
+            let pack =
+                rs_boundaries::geojson::from_reader(std::fs::File::open(input)?, width, property)?;
+            save(output.as_ref(), &pack)?;
+        }
+        _ => return Err(USAGE.into()),
     }
+    Ok(())
+}
+
+#[cfg(feature = "build")]
+fn save(path: &std::path::Path, pack: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    use std::{fs::File, io::Write};
+    coverage(&Boundaries::from_bytes(pack)?);
+    publish(path, |f| f.write_all(pack), File::sync_all)?;
+    println!("Wrote {} bytes", pack.len());
     Ok(())
 }
 

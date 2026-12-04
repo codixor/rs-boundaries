@@ -19,6 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --locked
+      - run: cargo test --locked --features geojson --test geojson
       - run: cargo test --locked --all-features
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
   quality:
@@ -32,12 +33,18 @@ jobs:
           cargo fmt --all --check
           cargo fmt --manifest-path fuzz/Cargo.toml --check
           cargo clippy --locked --all-targets -- -D warnings
+          cargo tree --locked --no-default-features -e normal --prefix none > "$RUNNER_TEMP/default-tree"
+          if grep -E '^(geo|rs-geojson|rs-json) ' "$RUNNER_TEMP/default-tree"; then
+            echo 'The default reader must stay independent of GeoJSON import'
+            exit 1
+          fi
           cargo check --locked --features geoip --example geoip
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
           cargo package --locked --all-features
           rustup target add wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios
           for t in wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios; do
             cargo check --locked --target "$t" --lib --features build
+            cargo check --locked --target "$t" --lib --features geojson-lz4
           done
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25
       - run: cp deny.toml fuzz/deny.toml

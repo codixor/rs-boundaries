@@ -16,6 +16,8 @@ mod borders;
 #[cfg(feature = "build")]
 pub mod builder;
 mod error;
+#[cfg(feature = "geojson")]
+pub mod geojson;
 mod index;
 pub use error::Error;
 pub use index::{Boundaries, Bounds};

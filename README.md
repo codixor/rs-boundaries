@@ -64,6 +64,33 @@ The optional `build` feature provides `builder::from_reader` and `builder::from_
 
 `area_ids()` lists all dictionary entries. `referenced_area_ids()` lists only IDs mentioned by cells, an upper bound on reachable IDs. Both CLI build and info report unused entries. All three release rasters declare 516 IDs and reference 515. RU-CHU has no candidate geometry in these sources. See the [format and limits](https://github.com/codixor/rs-boundaries/blob/main/docs/FORMAT.md).
 
+## Optional GeoJSON import
+
+Enable `geojson` for plain JSON or `geojson-lz4` for both plain JSON and standard LZ4 frames. These build-time features use [rs-geojson](https://crates.io/crates/rs-geojson) and the Rust `geo` library. The resulting CBX2 file works with the ordinary default reader. An app can ship just that pack.
+
+```sh
+cargo run --features geojson --bin boundaries -- import-geojson areas.geojson areas.bin 360
+cargo run --features geojson-lz4 --bin boundaries -- import-geojson areas.geojson.lz4 other.bin 180 ISO_A2
+cargo run --bin boundaries -- lookup areas.bin 25.2048 55.2708
+```
+
+The last argument optionally selects a string property. Otherwise each feature needs a top-level string or numeric ID. IDs must be unique, case-sensitive and contain 1–32 ASCII letters, digits or hyphens. Supply a Feature or FeatureCollection of Polygons and MultiPolygons in longitude, latitude order. Group disconnected parts of one ID in a MultiPolygon. Split dateline crossings first. Altitude and extra properties stay in the source document.
+
+```rust
+# #[cfg(feature = "geojson")]
+# {
+let input = br#"{"type":"Feature","id":"AA","properties":null,"geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}"#;
+let pack = rs_boundaries::geojson::from_reader(&input[..], 360, None)?;
+let db = rs_boundaries::Boundaries::from_bytes(&pack)?;
+assert!(db.is_in(0.5, 0.5, "AA")?);
+# }
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Use `geojson::from_document` for an already parsed document. Import validates polygon topology, clips each part to cells, rounds to local 16-bit coordinates and checks the quantized polygons again. Smaller planar areas sort first. A fine grid reduces rounding error. Thin fragments or holes may collapse and cause an import error. Borders remain approximate, especially on cell edges. Keep the original GeoJSON when attributes or exact coordinates matter.
+
+Supported widths are 60, 180 and 360. The decoded input and intermediate raster each have a 16 MiB limit. To bound clipping work the importer allows 24 million input vertex × candidate cell pairs in total and one million clipped vertices per feature. Existing [pack limits](docs/FORMAT.md) also apply. Simplify or split large sources before import.
+
 ## Optional rs-geoip integration
 
 Enable `geoip` to call `db.ids_for_fix(&fix)` on an `rs_geoip::GeoFix` from the 0.5 city API. This adds no dependencies to default builds. The example takes the boundary pack and the separate [GeoIP city pack](https://github.com/codixor/rs-geoip/releases/tag/v0.5.0).
