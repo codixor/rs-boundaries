@@ -9,17 +9,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   version:
-    if: "!github.event.deleted"
+    if: github.repository == 'codixor/rs-boundaries' && !github.event.deleted
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="rs-boundaries") | .version')
-          test "$GITHUB_REF_NAME" = "v$version"
-          git merge-base --is-ancestor HEAD origin/main
+      - run: python3 -B scripts/verify_release.py
   checks:
     needs: version
     uses: ./.github/workflows/checks.yml
@@ -33,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -41,8 +39,7 @@ jobs:
       - name: Verify assets and tag
         run: |
           (cd target/release-assets && sha256sum -c SHA256SUMS && sha256sum -c ../../scripts/packs.sha256)
-          git fetch --no-tags origin "$GITHUB_REF"
-          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$(git rev-parse HEAD)"
+          python3 -B scripts/verify_release.py
       - name: Publish crate or verify a previous successful upload
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -51,6 +48,7 @@ jobs:
           url="https://crates.io/api/v1/crates/rs-boundaries/$version"
           code=$(curl -sS --retry 3 -A 'codixor/rs-boundaries release' -o target/registry.json -w '%{http_code}' "$url")
           if [[ "$code" == 404 ]]; then
+            python3 -B scripts/verify_release.py
             cargo publish --locked --registry crates-io
           elif [[ "$code" == 200 ]]; then
             jq -e '.version.yanked == false' target/registry.json
@@ -64,5 +62,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 -B scripts/verify_release.py
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "rs-boundaries ${GITHUB_REF_NAME#v}" \
             --notes-file docs/RELEASE.md target/release-assets/*
